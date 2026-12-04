@@ -7,6 +7,13 @@ from f1_predict.features.pre_race import (
 )
 
 
+def _starting_grid_from_fixture_results(results):
+    """Build a fixture grid; production code must supply an independent source."""
+    return results[
+        ["season", "round", "driver_id", "constructor_id", "grid"]
+    ].copy()
+
+
 def _inputs():
     races = pd.DataFrame(
         [
@@ -63,10 +70,45 @@ def _inputs():
     return races, results, qualifying
 
 
+def test_population_and_grid_are_taken_from_independent_starting_grid():
+    races, results, qualifying = _inputs()
+    starting_grid = _starting_grid_from_fixture_results(results)
+    starting_grid.loc[
+        (starting_grid["round"] == 1) & (starting_grid["driver_id"] == "driver-a"),
+        "grid",
+    ] = 7
+    # Deliberately corrupt the post-race grid field. It must not feed the feature.
+    results.loc[
+        (results["round"] == 1) & (results["driver_id"] == "driver-a"),
+        "grid",
+    ] = 99
+
+    features = build_pre_race_features(races, results, qualifying, starting_grid)
+    first = features[features["round"] == 1]
+    driver_a = first[first["driver_id"] == "driver-a"].iloc[0]
+
+    assert len(first) == len(starting_grid[starting_grid["round"] == 1])
+    assert first["field_size"].eq(2).all()
+    assert driver_a["grid"] == 7
+
+
+def test_starting_grid_and_result_population_mismatch_fails_closed():
+    races, results, qualifying = _inputs()
+    starting_grid = _starting_grid_from_fixture_results(results)
+    starting_grid = starting_grid[
+        ~((starting_grid["round"] == 1) & (starting_grid["driver_id"] == "driver-b"))
+    ].copy()
+
+    with pytest.raises(ValueError, match="Starting-grid/result population mismatch"):
+        build_pre_race_features(races, results, qualifying, starting_grid)
+
+
 def test_features_use_only_prior_race_history():
     races, results, qualifying = _inputs()
 
-    features = build_pre_race_features(races, results, qualifying)
+    features = build_pre_race_features(
+        races, results, qualifying, _starting_grid_from_fixture_results(results)
+    )
     first_race = features[features["round"] == 1]
     second_race = features[features["round"] == 2]
 
@@ -87,7 +129,9 @@ def test_features_use_only_prior_race_history():
 def test_winner_label_is_one_per_race_and_qualifying_time_is_seconds():
     races, results, qualifying = _inputs()
 
-    features = build_pre_race_features(races, results, qualifying)
+    features = build_pre_race_features(
+        races, results, qualifying, _starting_grid_from_fixture_results(results)
+    )
 
     assert features.groupby(["season", "round"])["winner"].sum().eq(1).all()
     driver_a = features[
@@ -102,7 +146,9 @@ def test_duplicate_race_driver_results_are_rejected():
     results = pd.concat([results, results.iloc[[0]]], ignore_index=True)
 
     try:
-        build_pre_race_features(races, results, qualifying)
+        build_pre_race_features(
+        races, results, qualifying, _starting_grid_from_fixture_results(results)
+    )
     except ValueError as exc:
         assert "duplicate race/driver" in str(exc)
     else:
@@ -117,7 +163,9 @@ def test_enhanced_features_are_point_in_time_and_teammate_relative():
         "status",
     ] = "Retired"
 
-    features = build_pre_race_features(races, results, qualifying)
+    features = build_pre_race_features(
+        races, results, qualifying, _starting_grid_from_fixture_results(results)
+    )
     first = features[features["round"] == 1]
     second = features[features["round"] == 2]
 
@@ -150,7 +198,9 @@ def test_teammate_q3_gap_is_computed_for_actual_teammates():
         "constructor_id",
     ] = "team-a"
 
-    features = build_pre_race_features(races, results, qualifying)
+    features = build_pre_race_features(
+        races, results, qualifying, _starting_grid_from_fixture_results(results)
+    )
     second = features[features["round"] == 2]
     driver_a = second[second["driver_id"] == "driver-a"].iloc[0]
     driver_b = second[second["driver_id"] == "driver-b"].iloc[0]
@@ -163,7 +213,9 @@ def test_teammate_q3_gap_is_computed_for_actual_teammates():
 def test_constructor_relative_points_share_is_point_in_time():
     races, results, qualifying = _inputs()
 
-    features = build_pre_race_features(races, results, qualifying)
+    features = build_pre_race_features(
+        races, results, qualifying, _starting_grid_from_fixture_results(results)
+    )
     first = features[features["round"] == 1]
     second = features[features["round"] == 2]
 
@@ -201,7 +253,9 @@ def test_constructor_lineage_features_inherit_only_prior_alias_history():
     qualifying.loc[3, "season"] = 2021
     qualifying.loc[3, "round"] = 1
 
-    features = build_pre_race_features(races, results, qualifying)
+    features = build_pre_race_features(
+        races, results, qualifying, _starting_grid_from_fixture_results(results)
+    )
     current = features[
         (features["season"] == 2021) & (features["driver_id"] == "driver-a")
     ].iloc[0]
@@ -283,7 +337,9 @@ def test_lineage_prior_starts_counts_only_races_where_lineage_appeared():
           & (qualifying["driver_id"] == "driver-a"))
     ].copy()
 
-    features = build_pre_race_features(races, results, qualifying)
+    features = build_pre_race_features(
+        races, results, qualifying, _starting_grid_from_fixture_results(results)
+    )
     returning_team = features[
         (features["round"] == 3) & (features["constructor_id"] == "team-a")
     ].iloc[0]
