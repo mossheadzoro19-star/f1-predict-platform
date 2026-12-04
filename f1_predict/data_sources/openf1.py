@@ -96,6 +96,10 @@ class OpenF1Client:
     def get_sessions(self, year: int) -> list[dict[str, Any]]:
         return self._get_list("sessions", {"year": year})
 
+    def get_starting_grid(self, session_key: int) -> list[dict[str, Any]]:
+        """Return the published starting-grid positions for a race session."""
+        return self._get_list("starting_grid", {"session_key": session_key})
+
     def get_positions(self, session_key: int) -> list[dict[str, Any]]:
         """Return position observations for a race session."""
         return self._get_list("position", {"session_key": session_key})
