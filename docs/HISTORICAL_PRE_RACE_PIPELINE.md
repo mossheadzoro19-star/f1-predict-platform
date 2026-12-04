@@ -52,6 +52,6 @@ pytest -q tests/test_pre_race_features.py
 
 ## Important boundaries
 
-This is the pre-race winner-probability dataset. It does not use lap timing or pit stops because those occur after the race begins. The TracingInsights archive will be handled in a separate historical race-state/replay phase with explicit timing semantics and data-quality checks.
+This is the pre-race winner-probability dataset. Its working cutoff is after publication of the final starting grid and before the formation lap. It does not use lap timing or pit stops because those occur after the race begins. The builder requires starting_grid.parquet alongside the existing normalized inputs. The repository does not yet contain a verified starting-grid source covering the full 2018–2025 range; therefore the production historical rebuild is intentionally blocked until that source is ingested and audited. The TracingInsights archive will be handled in a separate historical race-state/replay phase with explicit timing semantics and data-quality checks.
 
 No existing raw, normalized or legacy data files are overwritten. The generated Parquet output is local and ignored by Git.
