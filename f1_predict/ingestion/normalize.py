@@ -318,13 +318,27 @@ def normalize_season(year: int) -> list[Path]:
     qualifying = normalize_qualifying(qualifying_payload)
     drivers, constructors = normalize_entities(results_payload, qualifying_payload)
 
-    return [
+    paths = [
         _write(races, year, "races"),
         _write(drivers, year, "drivers"),
         _write(constructors, year, "constructors"),
         _write(qualifying, year, "qualifying"),
         _write(results, year, "race_results"),
     ]
+    if year >= 2023:
+        openf1_path = ROOT / "data" / "raw" / "openf1" / str(year) / "starting_grid.json"
+        if not openf1_path.exists():
+            raise FileNotFoundError(
+                f"Missing independent OpenF1 starting-grid input: {openf1_path}. "
+                "Run historical ingestion with --source both; race-result grid values "
+                "are not an allowed fallback."
+            )
+        openf1_payload = json.loads(openf1_path.read_text(encoding="utf-8"))
+        starting_grid = normalize_openf1_starting_grid(
+            openf1_payload, races, drivers, qualifying, results
+        )
+        paths.append(_write(starting_grid, year, "starting_grid"))
+    return paths
 
 
 def normalize_range(start_year: int, end_year: int, pause_seconds: float = 0.5) -> dict[int, list[Path]]:
