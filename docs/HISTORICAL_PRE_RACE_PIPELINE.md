@@ -16,7 +16,7 @@ Create a clean, reproducible driver-race training table for race-winner predicti
 
 ## Point-in-time rules
 
-Every feature row is constructed before the current race's results are added to historical state. The result position is used only as the target and to update driver, constructor and circuit history after all rows for that race have been created.
+Every feature row is constructed before the current race's results are added to historical state. The final starting-grid table defines the eligible driver population, constructor identity and grid position. Race results are joined by race and driver only to obtain the winner target and to update driver, constructor and circuit history after all rows for that race have been created. A race whose starting-grid and result populations differ is rejected rather than silently using either source as a substitute.
 
 Included feature groups:
 
