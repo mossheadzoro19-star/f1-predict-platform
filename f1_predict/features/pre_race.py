@@ -98,10 +98,13 @@ def build_pre_race_features(
         raise ValueError("qualifying contains duplicate race/driver keys")
     if starting_grid.duplicated(race_keys + ["driver_id"]).any():
         raise ValueError("starting_grid contains duplicate race/driver keys")
-    if starting_grid["grid"].isna().any():
-        raise ValueError("starting_grid contains missing grid positions")
-    if (pd.to_numeric(starting_grid["grid"], errors="coerce") <= 0).any():
-        raise ValueError("starting_grid contains invalid grid positions")
+    grid_positions = pd.to_numeric(starting_grid["grid"], errors="coerce")
+    if (
+        grid_positions.isna().any()
+        or (grid_positions <= 0).any()
+        or (grid_positions % 1 != 0).any()
+    ):
+        raise ValueError("starting_grid contains missing or invalid grid positions")
 
     race_rows = races.copy()
     race_rows["_date"] = pd.to_datetime(race_rows["date"], errors="coerce")
