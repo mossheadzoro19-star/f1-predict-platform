@@ -54,7 +54,9 @@ Experimental columns are `lineage_prior_starts`, `lineage_prior_wins`, `lineage_
 
 ## Point-in-time safeguards
 
-1. All driver rows for a race are constructed before any result from that race updates driver, constructor, or circuit history.
+1. The final starting-grid table defines all driver rows for a race; all rows are constructed before any result from that race updates driver, constructor, or circuit history.
+2. Race-result records cannot add or remove prediction rows. A mismatch between the final-grid and result populations is a hard error.
+3. Grid position is read only from the independent starting-grid table, never from the post-race results table.
 2. Current race position, points, and status are used only for the target and subsequent-race history.
 3. Qualifying comparisons are computed only from the current qualifying session, which is available at the pre-race prediction cutoff.
 4. Missing qualifying times remain missing and are imputed inside the training pipeline; they are not fabricated.
