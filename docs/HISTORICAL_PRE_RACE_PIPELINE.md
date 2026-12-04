@@ -6,7 +6,8 @@ Create a clean, reproducible driver-race training table for race-winner predicti
 
 ## Scope
 
-- Inputs: existing normalized Jolpica season Parquet files.
+- Inputs: normalized race calendar, race results and qualifying Parquet files, plus an independently sourced final starting-grid table for every race.
+- The starting-grid table is the sole source of prediction population, constructor identity and grid position. Race results provide labels and post-race history updates only.
 - Default seasons: 2018–2024.
 - Output: `data/processed/features/pre_race_driver_features.parquet`.
 - Unit of observation: one driver entry in one race.
