@@ -147,8 +147,8 @@ def test_duplicate_race_driver_results_are_rejected():
 
     try:
         build_pre_race_features(
-        races, results, qualifying, _starting_grid_from_fixture_results(results)
-    )
+            races, results, qualifying, _starting_grid_from_fixture_results(results)
+        )
     except ValueError as exc:
         assert "duplicate race/driver" in str(exc)
     else:
