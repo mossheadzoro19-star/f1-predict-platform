@@ -63,6 +63,7 @@ def build_pre_race_features(
     races: pd.DataFrame,
     results: pd.DataFrame,
     qualifying: pd.DataFrame,
+    starting_grid: pd.DataFrame,
 ) -> pd.DataFrame:
     """Build strictly point-in-time pre-race driver features.
 
@@ -71,14 +72,18 @@ def build_pre_race_features(
     """
     required_races = {"season", "round", "race_name", "circuit_id", "date"}
     required_results = {
-        "season", "round", "driver_id", "constructor_id", "grid",
+        "season", "round", "driver_id", "constructor_id",
         "position", "points", "status",
     }
     required_qualifying = {"season", "round", "driver_id", "position", "q1", "q2", "q3"}
+    required_starting_grid = {
+        "season", "round", "driver_id", "constructor_id", "grid",
+    }
     for name, frame, required in (
         ("races", races, required_races),
         ("results", results, required_results),
         ("qualifying", qualifying, required_qualifying),
+        ("starting_grid", starting_grid, required_starting_grid),
     ):
         missing = required - set(frame.columns)
         if missing:
@@ -91,6 +96,12 @@ def build_pre_race_features(
         raise ValueError("results contains duplicate race/driver keys")
     if qualifying.duplicated(race_keys + ["driver_id"]).any():
         raise ValueError("qualifying contains duplicate race/driver keys")
+    if starting_grid.duplicated(race_keys + ["driver_id"]).any():
+        raise ValueError("starting_grid contains duplicate race/driver keys")
+    if starting_grid["grid"].isna().any():
+        raise ValueError("starting_grid contains missing grid positions")
+    if (pd.to_numeric(starting_grid["grid"], errors="coerce") <= 0).any():
+        raise ValueError("starting_grid contains invalid grid positions")
 
     race_rows = races.copy()
     race_rows["_date"] = pd.to_datetime(race_rows["date"], errors="coerce")
@@ -114,7 +125,14 @@ def build_pre_race_features(
         lambda: {"finishes": [], "starts": 0}
     )
 
-    results_by_race = {key: group.copy() for key, group in results.groupby(race_keys, sort=False)}
+    results_by_race = {
+        key: group.set_index("driver_id", drop=False)
+        for key, group in results.groupby(race_keys, sort=False)
+    }
+    starting_grid_by_race = {
+        key: group.copy()
+        for key, group in starting_grid.groupby(race_keys, sort=False)
+    }
     qualifying_by_race = {
         key: group.set_index("driver_id", drop=False)
         for key, group in qualifying.groupby(race_keys, sort=False)
@@ -124,11 +142,29 @@ def build_pre_race_features(
     for race in race_rows.to_dict("records"):
         key = (int(race["season"]), int(race["round"]))
         race_results = results_by_race.get(key)
+        race_grid = starting_grid_by_race.get(key)
+        if race_grid is None or race_grid.empty:
+            raise ValueError(
+                f"Missing verified starting-grid population for season={key[0]} round={key[1]}"
+            )
         if race_results is None or race_results.empty:
-            continue
+            raise ValueError(
+                f"Missing race-result labels for season={key[0]} round={key[1]}"
+            )
+
+        grid_driver_ids = set(race_grid["driver_id"].astype(str))
+        result_driver_ids = set(race_results["driver_id"].astype(str))
+        if grid_driver_ids != result_driver_ids:
+            raise ValueError(
+                f"Starting-grid/result population mismatch for season={key[0]} "
+                f"round={key[1]}: grid_only={sorted(grid_driver_ids - result_driver_ids)}, "
+                f"results_only={sorted(result_driver_ids - grid_driver_ids)}"
+            )
+
+        results_by_driver = race_results
         quali = qualifying_by_race.get(key)
         circuit_id = str(race["circuit_id"])
-        field_size = len(race_results)
+        field_size = len(race_grid)
 
         quali_rows: dict[str, dict[str, object]] = {}
         for qrecord in ([] if quali is None else quali.to_dict("records")):
@@ -140,11 +176,14 @@ def build_pre_race_features(
         valid_q3 = [value for value in q3_times.values() if value is not None]
         best_q3 = min(valid_q3) if valid_q3 else None
 
-        # Freeze every driver's feature row before updating current-race history.
+        # Freeze every eligible driver's feature row before updating current-race history.
+        # Population, constructor identity and grid position come only from the
+        # independently supplied final starting grid, never from race results.
         race_output: list[dict[str, object]] = []
-        for result in race_results.to_dict("records"):
-            driver_id = str(result["driver_id"])
-            constructor_id = str(result["constructor_id"])
+        for entrant in race_grid.to_dict("records"):
+            driver_id = str(entrant["driver_id"])
+            constructor_id = str(entrant["constructor_id"])
+            result = results_by_driver.loc[driver_id]
             dh = driver_history[driver_id]
             ch = constructor_history[constructor_id]
             lineage_id = _constructor_lineage_id(constructor_id)
@@ -155,7 +194,7 @@ def build_pre_race_features(
 
             teammate_q3 = [
                 q3_times.get(str(other["driver_id"]))
-                for other in race_results.to_dict("records")
+                for other in race_grid.to_dict("records")
                 if str(other["constructor_id"]) == constructor_id
                 and str(other["driver_id"]) != driver_id
                 and q3_times.get(str(other["driver_id"])) is not None
@@ -178,7 +217,7 @@ def build_pre_race_features(
                 "constructor_id": constructor_id,
                 "constructor_lineage_id": lineage_id,
                 "field_size": field_size,
-                "grid": result.get("grid"),
+                "grid": entrant.get("grid"),
                 "qualifying_position": None if qrow is None else qrow.get("position"),
                 "q1_seconds": None if qrow is None else _seconds(qrow.get("q1")),
                 "q2_seconds": None if qrow is None else _seconds(qrow.get("q2")),
@@ -325,16 +364,20 @@ def build_pre_race_features(
     return frame.sort_values(["season", "round", "driver_id"]).reset_index(drop=True)
 
 
-def load_seasons(start_year: int, end_year: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def load_seasons(
+    start_year: int,
+    end_year: int,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     if start_year > end_year:
         raise ValueError("start_year must be <= end_year")
-    races, results, qualifying = [], [], []
+    races, results, qualifying, starting_grids = [], [], [], []
     for year in range(start_year, end_year + 1):
         folder = ROOT / "data" / "processed" / "jolpica" / str(year)
         for name, target in (
             ("races.parquet", races),
             ("race_results.parquet", results),
             ("qualifying.parquet", qualifying),
+            ("starting_grid.parquet", starting_grids),
         ):
             path = folder / name
             if not path.exists():
@@ -344,6 +387,7 @@ def load_seasons(start_year: int, end_year: int) -> tuple[pd.DataFrame, pd.DataF
         pd.concat(races, ignore_index=True),
         pd.concat(results, ignore_index=True),
         pd.concat(qualifying, ignore_index=True),
+        pd.concat(starting_grids, ignore_index=True),
     )
 
 
@@ -363,8 +407,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    races, results, qualifying = load_seasons(args.start_year, args.end_year)
-    features = build_pre_race_features(races, results, qualifying)
+    races, results, qualifying, starting_grid = load_seasons(
+        args.start_year, args.end_year
+    )
+    features = build_pre_race_features(races, results, qualifying, starting_grid)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     features.to_parquet(args.output, index=False)
     print(f"Built {len(features):,} driver-race rows")
