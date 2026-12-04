@@ -1,5 +1,6 @@
 from f1_predict.ingestion.normalize import (
     normalize_entities,
+    normalize_openf1_starting_grid,
     normalize_qualifying,
     normalize_races,
     normalize_results,
@@ -88,3 +89,71 @@ def test_normalize_entities_uses_stable_ids():
     drivers, constructors = normalize_entities(results, qualifying)
     assert list(drivers["driver_id"]) == ["hamilton"]
     assert list(constructors["constructor_id"]) == ["ferrari"]
+
+
+
+def _openf1_grid_payload():
+    return [{
+        "session": {
+            "year": 2025,
+            "session_key": 9876,
+            "session_name": "Race",
+            "session_type": "Race",
+            "location": "Test City",
+            "country_name": "Testland",
+        },
+        "starting_grid": [{"driver_number": 44, "position": 1}],
+        "drivers": [{"driver_number": 44, "name_acronym": "HAM"}],
+    }]
+
+
+def test_normalize_openf1_starting_grid_uses_exact_canonical_ids():
+    results_payload, qualifying_payload = _payload()
+    races = normalize_races(results_payload)
+    results = normalize_results(results_payload)
+    qualifying = normalize_qualifying(qualifying_payload)
+    drivers, _ = normalize_entities(results_payload, qualifying_payload)
+
+    grid = normalize_openf1_starting_grid(
+        _openf1_grid_payload(), races, drivers, qualifying, results
+    )
+
+    assert grid.to_dict("records") == [{
+        "season": 2025,
+        "round": 1,
+        "driver_id": "hamilton",
+        "constructor_id": "ferrari",
+        "grid": 1,
+    }]
+
+
+def test_normalize_openf1_starting_grid_rejects_unmatched_event():
+    results_payload, qualifying_payload = _payload()
+    races = normalize_races(results_payload)
+    results = normalize_results(results_payload)
+    qualifying = normalize_qualifying(qualifying_payload)
+    drivers, _ = normalize_entities(results_payload, qualifying_payload)
+    payload = _openf1_grid_payload()
+    payload[0]["session"]["location"] = "Unknown Venue"
+
+    import pytest
+    with pytest.raises(ValueError, match="exact venue/country"):
+        normalize_openf1_starting_grid(
+            payload, races, drivers, qualifying, results
+        )
+
+
+def test_normalize_openf1_starting_grid_rejects_unmapped_driver():
+    results_payload, qualifying_payload = _payload()
+    races = normalize_races(results_payload)
+    results = normalize_results(results_payload)
+    qualifying = normalize_qualifying(qualifying_payload)
+    drivers, _ = normalize_entities(results_payload, qualifying_payload)
+    payload = _openf1_grid_payload()
+    payload[0]["drivers"][0]["name_acronym"] = "XXX"
+
+    import pytest
+    with pytest.raises(ValueError, match="exact Jolpica driver-code match"):
+        normalize_openf1_starting_grid(
+            payload, races, drivers, qualifying, results
+        )
