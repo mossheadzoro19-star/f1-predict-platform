@@ -65,7 +65,7 @@ def test_openf1_grid_ingestion_rejects_pre_2023_seasons() -> None:
         historical.ingest_openf1(2022)
 
 
-def test_openf1_grid_ingestion_saves_race_grid_and_driver_metadata(tmp_path) -> None:
+def test_openf1_grid_ingestion_saves_race_grid_and_driver_metadata(tmp_path, monkeypatch) -> None:
     class FakeClient:
         def __init__(self, authenticated: bool = True) -> None:
             assert authenticated is False
@@ -90,8 +90,8 @@ def test_openf1_grid_ingestion_saves_race_grid_and_driver_metadata(tmp_path) -> 
             assert session_key == 9876
             return [{"driver_number": 1, "name_acronym": "VER"}]
 
-    historical.ROOT = tmp_path
-    historical.OpenF1Client = FakeClient
+    monkeypatch.setattr(historical, "ROOT", tmp_path)
+    monkeypatch.setattr(historical, "OpenF1Client", FakeClient)
 
     paths = historical.ingest_openf1(2025)
 
@@ -104,7 +104,7 @@ def test_openf1_grid_ingestion_saves_race_grid_and_driver_metadata(tmp_path) -> 
     assert payload[0]["drivers"] == [{"driver_number": 1, "name_acronym": "VER"}]
 
 
-def test_openf1_grid_ingestion_fails_when_a_race_grid_is_missing(tmp_path) -> None:
+def test_openf1_grid_ingestion_fails_when_a_race_grid_is_missing(tmp_path, monkeypatch) -> None:
     class EmptyGridClient:
         def __init__(self, authenticated: bool = True) -> None:
             pass
@@ -123,8 +123,8 @@ def test_openf1_grid_ingestion_fails_when_a_race_grid_is_missing(tmp_path) -> No
         def get_drivers(self, session_key: int) -> list[dict]:
             return [{"driver_number": 1, "name_acronym": "VER"}]
 
-    historical.ROOT = tmp_path
-    historical.OpenF1Client = EmptyGridClient
+    monkeypatch.setattr(historical, "ROOT", tmp_path)
+    monkeypatch.setattr(historical, "OpenF1Client", EmptyGridClient)
 
     with pytest.raises(RuntimeError, match="no starting grid"):
         historical.ingest_openf1(2025)
