@@ -98,6 +98,8 @@ def build_pre_race_features(
         raise ValueError("qualifying contains duplicate race/driver keys")
     if starting_grid.duplicated(race_keys + ["driver_id"]).any():
         raise ValueError("starting_grid contains duplicate race/driver keys")
+    if starting_grid[["driver_id", "constructor_id"]].isna().any().any():
+        raise ValueError("starting_grid contains missing driver or constructor IDs")
     grid_positions = pd.to_numeric(starting_grid["grid"], errors="coerce")
     if (
         grid_positions.isna().any()
@@ -105,6 +107,10 @@ def build_pre_race_features(
         or (grid_positions % 1 != 0).any()
     ):
         raise ValueError("starting_grid contains missing or invalid grid positions")
+    starting_grid = starting_grid.copy()
+    starting_grid["driver_id"] = starting_grid["driver_id"].astype(str)
+    starting_grid["constructor_id"] = starting_grid["constructor_id"].astype(str)
+    starting_grid["grid"] = grid_positions.astype(int)
 
     race_rows = races.copy()
     race_rows["_date"] = pd.to_datetime(race_rows["date"], errors="coerce")
@@ -128,9 +134,12 @@ def build_pre_race_features(
         lambda: {"finishes": [], "starts": 0}
     )
 
+    normalized_results = results.copy()
+    normalized_results["driver_id"] = normalized_results["driver_id"].astype(str)
+    normalized_results["constructor_id"] = normalized_results["constructor_id"].astype(str)
     results_by_race = {
         key: group.set_index("driver_id", drop=False)
-        for key, group in results.groupby(race_keys, sort=False)
+        for key, group in normalized_results.groupby(race_keys, sort=False)
     }
     starting_grid_by_race = {
         key: group.copy()
@@ -162,6 +171,13 @@ def build_pre_race_features(
                 f"Starting-grid/result population mismatch for season={key[0]} "
                 f"round={key[1]}: grid_only={sorted(grid_driver_ids - result_driver_ids)}, "
                 f"results_only={sorted(result_driver_ids - grid_driver_ids)}"
+            )
+        result_constructors = race_results.set_index("driver_id")["constructor_id"]
+        grid_constructors = race_grid.set_index("driver_id")["constructor_id"]
+        if not grid_constructors.sort_index().equals(result_constructors.sort_index()):
+            raise ValueError(
+                f"Starting-grid/result constructor mismatch for season={key[0]} "
+                f"round={key[1]}"
             )
 
         results_by_driver = race_results
