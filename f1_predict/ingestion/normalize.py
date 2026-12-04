@@ -318,13 +318,7 @@ def normalize_season(year: int) -> list[Path]:
     qualifying = normalize_qualifying(qualifying_payload)
     drivers, constructors = normalize_entities(results_payload, qualifying_payload)
 
-    paths = [
-        _write(races, year, "races"),
-        _write(drivers, year, "drivers"),
-        _write(constructors, year, "constructors"),
-        _write(qualifying, year, "qualifying"),
-        _write(results, year, "race_results"),
-    ]
+    starting_grid: pd.DataFrame | None = None
     if year >= 2023:
         openf1_path = ROOT / "data" / "raw" / "openf1" / str(year) / "starting_grid.json"
         if not openf1_path.exists():
@@ -337,6 +331,27 @@ def normalize_season(year: int) -> list[Path]:
         starting_grid = normalize_openf1_starting_grid(
             openf1_payload, races, drivers, qualifying, results
         )
+        expected_events = set(
+            zip(races["season"].astype(int), races["round"].astype(int))
+        )
+        actual_events = set(
+            zip(starting_grid["season"].astype(int), starting_grid["round"].astype(int))
+        )
+        if expected_events != actual_events:
+            raise ValueError(
+                f"OpenF1 starting-grid event coverage mismatch for {year}: "
+                f"missing={sorted(expected_events - actual_events)}, "
+                f"unexpected={sorted(actual_events - expected_events)}"
+            )
+
+    paths = [
+        _write(races, year, "races"),
+        _write(drivers, year, "drivers"),
+        _write(constructors, year, "constructors"),
+        _write(qualifying, year, "qualifying"),
+        _write(results, year, "race_results"),
+    ]
+    if starting_grid is not None:
         paths.append(_write(starting_grid, year, "starting_grid"))
     return paths
 
