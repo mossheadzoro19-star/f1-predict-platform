@@ -41,3 +41,15 @@ def test_jolpica_retries_rate_limit() -> None:
 
 def test_openf1_default_url() -> None:
     assert OpenF1Client().base_url == "https://api.openf1.org/v1"
+
+
+def test_openf1_starting_grid_uses_session_key() -> None:
+    client = OpenF1Client()
+    client._get_list = Mock(return_value=[{"driver_number": 1, "position": 1}])
+
+    result = client.get_starting_grid(9876)
+
+    assert result == [{"driver_number": 1, "position": 1}]
+    client._get_list.assert_called_once_with(
+        "starting_grid", {"session_key": 9876}
+    )
