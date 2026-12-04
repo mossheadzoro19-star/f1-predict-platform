@@ -62,10 +62,58 @@ def cleanup_legacy_jolpica_files(year: int) -> None:
 
 
 def ingest_openf1(year: int) -> list[Path]:
-    payload = OpenF1Client().get_sessions(year)
-    path = _write_json("openf1", year, "sessions.json", payload)
-    metadata = _write_metadata("openf1", year, ["/v1/sessions"])
-    return [path, metadata]
+    """Ingest OpenF1 race sessions and their independently published grids.
+
+    OpenF1 historical starting-grid coverage begins in 2023. This importer
+    deliberately refuses older seasons rather than substituting race results.
+    """
+    if year < 2023:
+        raise ValueError(
+            "OpenF1 historical starting-grid ingestion is supported only from 2023."
+        )
+
+    client = OpenF1Client(authenticated=False)
+    sessions = client.get_sessions(year)
+    race_sessions = [
+        session for session in sessions
+        if session.get("session_name") == "Race"
+        and session.get("session_type") == "Race"
+        and not session.get("is_cancelled", False)
+    ]
+    if not race_sessions:
+        raise RuntimeError(f"No OpenF1 race sessions found for {year}.")
+
+    grid_records: list[dict[str, Any]] = []
+    for session in race_sessions:
+        session_key = session.get("session_key")
+        if session_key is None:
+            raise ValueError(f"Race session has no session_key: {session}")
+        starting_grid = client.get_starting_grid(int(session_key))
+        drivers = client.get_drivers(int(session_key))
+        if not starting_grid:
+            raise RuntimeError(
+                f"OpenF1 returned no starting grid for {year} "
+                f"session_key={session_key}; refusing incomplete ingestion."
+            )
+        if not drivers:
+            raise RuntimeError(
+                f"OpenF1 returned no driver metadata for {year} "
+                f"session_key={session_key}; refusing unmappable grid."
+            )
+        grid_records.append({
+            "session": session,
+            "starting_grid": starting_grid,
+            "drivers": drivers,
+        })
+
+    sessions_path = _write_json("openf1", year, "sessions.json", sessions)
+    grid_path = _write_json("openf1", year, "starting_grid.json", grid_records)
+    metadata = _write_metadata(
+        "openf1",
+        year,
+        ["/v1/sessions", "/v1/starting_grid", "/v1/drivers"],
+    )
+    return [sessions_path, grid_path, metadata]
 
 
 def ingest_jolpica_range(start_year: int, end_year: int, pause_seconds: float = 2.0) -> dict[int, list[Path]]:
