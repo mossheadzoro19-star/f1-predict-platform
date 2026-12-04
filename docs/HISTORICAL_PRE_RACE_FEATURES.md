@@ -2,7 +2,7 @@
 
 ## Scope
 
-This feature set supports a prediction made after qualifying and before the Grand Prix start. It uses the normalized Jolpica race calendar, race results, and qualifying tables already stored in the repository. The default build ends in 2024; 2025 remains reserved as the final holdout.
+This feature set supports a prediction made after publication of the final starting grid and before the formation lap. The independently sourced final starting-grid table defines the prediction population, constructor identity and grid position. Normalized Jolpica race results provide the target and subsequent historical-state updates; qualifying provides qualifying position and times. Race-result rows must match the starting-grid population exactly or the build fails closed. The default build ends in 2024; 2025 remains reserved as the final holdout.
 
 ## Feature families
 
