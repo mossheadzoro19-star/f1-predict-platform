@@ -164,23 +164,25 @@ def build_pre_race_features(
                 f"Missing race-result labels for season={key[0]} round={key[1]}"
             )
 
-        grid_driver_ids = set(race_grid["driver_id"].astype(str))
-        result_driver_ids = set(race_results["driver_id"].astype(str))
-        if grid_driver_ids != result_driver_ids:
-            raise ValueError(
-                f"Starting-grid/result population mismatch for season={key[0]} "
-                f"round={key[1]}: grid_only={sorted(grid_driver_ids - result_driver_ids)}, "
-                f"results_only={sorted(result_driver_ids - grid_driver_ids)}"
-            )
-        result_constructors = race_results.set_index("driver_id")["constructor_id"]
+        # The final grid defines the prediction population. A grid entrant may
+        # have no result row (for example, a DNS); retain that entrant and
+        # assign a negative winner label. Result-only drivers never enter the
+        # prediction population, but their actual race records still update
+        # post-race history below.
+        results_by_driver = race_results
         grid_constructors = race_grid.set_index("driver_id")["constructor_id"]
-        if not grid_constructors.sort_index().equals(result_constructors.sort_index()):
+        result_constructors = race_results.set_index("driver_id")["constructor_id"]
+        shared_drivers = grid_constructors.index.intersection(result_constructors.index)
+        mismatched_constructors = [
+            driver_id
+            for driver_id in shared_drivers
+            if str(grid_constructors.loc[driver_id]) != str(result_constructors.loc[driver_id])
+        ]
+        if mismatched_constructors:
             raise ValueError(
                 f"Starting-grid/result constructor mismatch for season={key[0]} "
-                f"round={key[1]}"
+                f"round={key[1]}: drivers={sorted(mismatched_constructors)}"
             )
-
-        results_by_driver = race_results
         quali = qualifying_by_race.get(key)
         circuit_id = str(race["circuit_id"])
         field_size = len(race_grid)
@@ -202,7 +204,11 @@ def build_pre_race_features(
         for entrant in race_grid.to_dict("records"):
             driver_id = str(entrant["driver_id"])
             constructor_id = str(entrant["constructor_id"])
-            result = results_by_driver.loc[driver_id]
+            result = (
+                results_by_driver.loc[driver_id]
+                if driver_id in results_by_driver.index
+                else None
+            )
             dh = driver_history[driver_id]
             ch = constructor_history[constructor_id]
             lineage_id = _constructor_lineage_id(constructor_id)
@@ -224,7 +230,8 @@ def build_pre_race_features(
             constructor_points = ch["points"]
             numeric_position = (
                 float(result["position"])
-                if pd.notna(result.get("position")) else None
+                if result is not None and pd.notna(result.get("position"))
+                else None
             )
             row = {
                 "season": key[0],
