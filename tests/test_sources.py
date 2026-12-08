@@ -128,3 +128,44 @@ def test_openf1_grid_ingestion_fails_when_a_race_grid_is_missing(tmp_path, monke
 
     with pytest.raises(RuntimeError, match="no starting grid"):
         historical.ingest_openf1(2025)
+
+
+
+def test_jolpica_ingestion_stages_without_touching_existing_archive(tmp_path, monkeypatch) -> None:
+    class FakeClient:
+        def get_season_schedule(self, year: int) -> dict:
+            return {"MRData": {"RaceTable": {"Races": [{"season": str(year), "round": "1"}]}}}
+
+        def get_season_results(self, year: int) -> dict:
+            return {"MRData": {"RaceTable": {"Races": []}}}
+
+        def get_season_qualifying(self, year: int) -> dict:
+            return {"MRData": {"RaceTable": {"Races": []}}}
+
+    monkeypatch.setattr(historical, "ROOT", tmp_path)
+    monkeypatch.setattr(historical, "JolpicaClient", FakeClient)
+
+    original = tmp_path / "data/raw/jolpica/2024/races.json"
+    original.parent.mkdir(parents=True)
+    original.write_text('{"original": true}', encoding="utf-8")
+
+    staging_root = tmp_path / "staging"
+    paths = historical.ingest_jolpica(2024, data_root=staging_root)
+
+    assert len(paths) == 4
+    assert original.read_text(encoding="utf-8") == '{"original": true}'
+    staged = staging_root / "raw/jolpica/2024/races.json"
+    assert staged.exists()
+    assert json.loads(staged.read_text(encoding="utf-8"))["MRData"]["RaceTable"]["Races"]
+
+
+def test_raw_ingestion_refuses_to_overwrite_existing_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(historical, "ROOT", tmp_path)
+    existing = tmp_path / "data/raw/jolpica/2024/races.json"
+    existing.parent.mkdir(parents=True)
+    existing.write_text('{"keep": true}', encoding="utf-8")
+
+    with pytest.raises(FileExistsError, match="Refusing to overwrite"):
+        historical._write_json("jolpica", 2024, "races.json", {"replace": True})
+
+    assert json.loads(existing.read_text(encoding="utf-8")) == {"keep": True}
