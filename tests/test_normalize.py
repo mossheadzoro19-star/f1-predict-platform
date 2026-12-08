@@ -95,12 +95,14 @@ def test_normalize_entities_uses_stable_ids():
 
 
 
-def _write_identity_catalogues(base, driver_id="hamilton", constructor_id="ferrari"):
+def _write_identity_catalogues(base, driver_id="hamilton", constructor_id="ferrari", extra_drivers=None):
+    drivers = [{
+        "driverId": driver_id, "givenName": "Lewis", "familyName": "Hamilton",
+        "code": "HAM", "permanentNumber": "44", "nationality": "British"
+    }]
+    drivers.extend(extra_drivers or [])
     (base / "driver_catalogue.json").write_text(json.dumps({
-        "MRData": {"DriverTable": {"Drivers": [{
-            "driverId": driver_id, "givenName": "Lewis", "familyName": "Hamilton",
-            "code": "HAM", "permanentNumber": "44", "nationality": "British"
-        }]}}
+        "MRData": {"DriverTable": {"Drivers": drivers}}
     }), encoding="utf-8")
     (base / "constructor_catalogue.json").write_text(json.dumps({
         "MRData": {"ConstructorTable": {"Constructors": [{
@@ -125,7 +127,10 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
     )
     (jolpica_dir / "results.json").write_text(json.dumps(results_payload), encoding="utf-8")
     (jolpica_dir / "qualifying.json").write_text(json.dumps(qualifying_payload), encoding="utf-8")
-    _write_identity_catalogues(jolpica_dir)
+    _write_identity_catalogues(jolpica_dir, extra_drivers=[{
+        "driverId": "reserve_driver", "givenName": "Reserve", "familyName": "Driver",
+        "code": "RSV", "permanentNumber": "99", "nationality": "Test"
+    }])
     fia_record = {
         "season": 2025, "round": 1, "driver_id": "hamilton",
         "constructor_id": "ferrari", "grid_position": 1, "start_type": "grid",
@@ -135,8 +140,12 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
         "source_url": "https://fia.example/final-grid.pdf",
         "document_published_at": "2025-03-01T12:00:00Z",
     }
+    fia_reserve_record = {
+        **fia_record, "driver_id": "reserve_driver", "grid_position": 2,
+        "car_number_raw": "99", "driver_name_raw": "Reserve Driver",
+    }
     (fia_dir / "starting_grid.json").write_text(
-        json.dumps([fia_record]), encoding="utf-8"
+        json.dumps([fia_record, fia_reserve_record]), encoding="utf-8"
     )
 
     monkeypatch.setattr(normalization, "ROOT", tmp_path)
@@ -150,6 +159,10 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
     assert len(paths) == 6
     assert all(path.is_relative_to(staging_root) for path in paths)
     assert all(path.exists() for path in paths)
+    normalized_grid = __import__("pandas").read_parquet(
+        staging_root / "processed" / "jolpica" / "2025" / "starting_grid.parquet"
+    )
+    assert set(normalized_grid["driver_id"]) == {"hamilton", "reserve_driver"}
     assert sentinel.read_text(encoding="utf-8") == "canonical data must remain untouched"
     assert not list(canonical_output.glob("*.parquet"))
 
