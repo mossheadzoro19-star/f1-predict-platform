@@ -189,18 +189,19 @@ def test_jolpica_driver_catalogue_paginates_independent_driver_table(monkeypatch
         {"MRData": {"total": "3", "DriverTable": {"Drivers": [{"driverId": "c"}]}}},
     ]
     client = JolpicaClient(request_delay_seconds=0)
-    client._get_json = Mock(side_effect=pages)
+    get_json = Mock(side_effect=pages)
+    monkeypatch.setattr(JolpicaClient, "_get_json", get_json)
     monkeypatch.setattr("f1_predict.data_sources.jolpica.httpx.Client", Mock(return_value=Mock(__enter__=Mock(return_value=Mock()), __exit__=Mock(return_value=False))))
     result = client.get_driver_catalogue()
     assert [row["driverId"] for row in result["MRData"]["DriverTable"]["Drivers"]] == ["a", "b", "c"]
     assert result["F1PredictIngestion"]["catalogue"]["retrieved_records"] == 3
-    assert client._get_json.call_args_list[1].kwargs["offset"] == 2
+    assert get_json.call_args_list[1].kwargs["offset"] == 2
 
 
 def test_jolpica_constructor_catalogue_rejects_duplicate_ids(monkeypatch) -> None:
     payload = {"MRData": {"total": "2", "ConstructorTable": {"Constructors": [{"constructorId": "x"}, {"constructorId": "x"}]}}}
     client = JolpicaClient(request_delay_seconds=0)
-    client._get_json = Mock(return_value=payload)
+    monkeypatch.setattr(JolpicaClient, "_get_json", Mock(return_value=payload))
     fake_http = Mock()
     fake_http.__enter__ = Mock(return_value=fake_http)
     fake_http.__exit__ = Mock(return_value=False)
@@ -215,7 +216,7 @@ def test_jolpica_catalogue_rejects_inconsistent_provider_total(monkeypatch) -> N
         {"MRData": {"total": "4", "DriverTable": {"Drivers": [{"driverId": "c"}]}}},
     ]
     client = JolpicaClient(request_delay_seconds=0)
-    client._get_json = Mock(side_effect=pages)
+    monkeypatch.setattr(JolpicaClient, "_get_json", Mock(side_effect=pages))
     fake_http = Mock()
     fake_http.__enter__ = Mock(return_value=fake_http)
     fake_http.__exit__ = Mock(return_value=False)
