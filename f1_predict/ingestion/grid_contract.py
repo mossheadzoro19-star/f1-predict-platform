@@ -114,7 +114,7 @@ def normalize_fia_starting_grid(
         if not document_id or parsed_url.scheme != "https" or not parsed_url.netloc or not published_at:
             raise ValueError(f"Incomplete FIA document provenance at {event}: {record}")
         try:
-            publication_time = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+            publication_time = datetime.fromisoformat(published_at)
         except ValueError as exc:
             raise ValueError(
                 f"Invalid FIA document publication timestamp at {event}: {published_at!r}"
