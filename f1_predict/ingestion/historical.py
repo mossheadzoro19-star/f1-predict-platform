@@ -189,6 +189,8 @@ def main() -> None:
     if range_mode:
         if args.start_year > args.end_year:
             parser.error("--start-year must be <= --end-year")
+        if args.source in ("openf1", "both") and args.start_year < 2023:
+            parser.error("OpenF1 starting-grid ingestion is supported only from 2023; choose a range starting in 2023 or later.")
         results: dict[int, list[Path]] = {}
         for year in range(args.start_year, args.end_year + 1):
             year_paths: list[Path] = []
