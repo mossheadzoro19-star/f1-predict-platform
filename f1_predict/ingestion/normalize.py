@@ -71,6 +71,20 @@ def _constructor_fields(constructor: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def normalize_driver_catalogue(payload: dict[str, Any]) -> pd.DataFrame:
+    records = payload.get("MRData", {}).get("DriverTable", {}).get("Drivers", [])
+    if not isinstance(records, list):
+        raise TypeError("Jolpica DriverTable.Drivers must be a list")
+    return pd.DataFrame([_driver_fields(record) for record in records])
+
+
+def normalize_constructor_catalogue(payload: dict[str, Any]) -> pd.DataFrame:
+    records = payload.get("MRData", {}).get("ConstructorTable", {}).get("Constructors", [])
+    if not isinstance(records, list):
+        raise TypeError("Jolpica ConstructorTable.Constructors must be a list")
+    return pd.DataFrame([_constructor_fields(record) for record in records])
+
+
 def normalize_entities(results_payload: dict[str, Any], qualifying_payload: dict[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame]:
     drivers: dict[str, dict[str, Any]] = {}
     constructors: dict[str, dict[str, Any]] = {}
@@ -179,7 +193,8 @@ def normalize_season(year: int, data_root: Path | None = None) -> list[Path]:
     races = normalize_races(races_payload)
     results = normalize_results(results_payload)
     qualifying = normalize_qualifying(qualifying_payload)
-    drivers, constructors = normalize_entities(results_payload, qualifying_payload)
+    drivers = normalize_driver_catalogue(_load_json(year, "driver_catalogue.json", data_root))
+    constructors = normalize_constructor_catalogue(_load_json(year, "constructor_catalogue.json", data_root))
 
     starting_grid: pd.DataFrame | None = None
     base = data_root if data_root is not None else ROOT / "data"
