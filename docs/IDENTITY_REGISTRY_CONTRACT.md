@@ -19,3 +19,7 @@ No matching by car number, permanent number, fuzzy name similarity, team similar
 
 ## Integration gate
 Populate aliases only from inspected source evidence, record the source document/record and reviewer, and review ambiguous cases manually. FIA grid normalization must fail closed when an entrant has no accepted alias.
+
+
+## Runtime integration
+The curated grid file remains `data/raw/fia/<season>/starting_grid.json` and carries the original FIA `driver_name_raw` and `constructor_name_raw` fields. Season-scoped accepted aliases are stored separately in `data/raw/fia/identity_registry.json`. During normalization, each raw FIA name is resolved through this registry against the independently ingested Jolpica catalogues. Any missing registry, pending/rejected alias, unknown canonical ID, or unresolved raw name stops the rebuild. Canonical IDs supplied directly in a curated grid row are overwritten by registry resolution; they are not trusted as mapping evidence.
