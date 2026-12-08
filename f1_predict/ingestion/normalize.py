@@ -185,6 +185,34 @@ def _write(df: pd.DataFrame, year: int, name: str, data_root: Path | None = None
     return path
 
 
+def _resolve_fia_identities(
+    records: list[dict[str, Any]],
+    registry_rows: list[dict[str, Any]],
+    known_drivers: set[str],
+    known_constructors: set[str],
+) -> list[dict[str, Any]]:
+    from f1_predict.ingestion.identity_registry import IdentityRegistry
+
+    registry = IdentityRegistry(registry_rows, known_drivers, known_constructors)
+    resolved: list[dict[str, Any]] = []
+    for index, record in enumerate(records):
+        driver_id = registry.resolve("driver", int(record["season"]), record["driver_name_raw"])
+        constructor_id = registry.resolve(
+            "constructor", int(record["season"]), record["constructor_name_raw"]
+        )
+        if driver_id is None:
+            raise ValueError(
+                f"No accepted FIA driver alias at record {index}: {record.get('driver_name_raw')!r}"
+            )
+        if constructor_id is None:
+            raise ValueError(
+                f"No accepted FIA constructor alias at record {index}: "
+                f"{record.get('constructor_name_raw')!r}"
+            )
+        resolved.append({**record, "driver_id": driver_id, "constructor_id": constructor_id})
+    return resolved
+
+
 def normalize_season(year: int, data_root: Path | None = None) -> list[Path]:
     races_payload = _load_json(year, "races.json", data_root)
     results_payload = _load_json(year, "results.json", data_root)
@@ -206,12 +234,23 @@ def normalize_season(year: int, data_root: Path | None = None) -> list[Path]:
         from f1_predict.ingestion.grid_contract import normalize_fia_starting_grid
 
         fia_records = json.loads(fia_path.read_text(encoding="utf-8"))
+        registry_path = base / "raw" / "fia" / "identity_registry.json"
+        if not registry_path.exists():
+            raise FileNotFoundError(
+                f"Missing reviewed FIA identity registry: {registry_path}"
+            )
+        registry_rows = json.loads(registry_path.read_text(encoding="utf-8"))
+        known_drivers = set(drivers["driver_id"].dropna().astype(str))
+        known_constructors = set(constructors["constructor_id"].dropna().astype(str))
+        fia_records = _resolve_fia_identities(
+            fia_records, registry_rows, known_drivers, known_constructors
+        )
         starting_grid = normalize_fia_starting_grid(
             fia_records,
             season=year,
             expected_events=expected_events,
-            known_drivers=set(drivers["driver_id"].dropna().astype(str)),
-            known_constructors=set(constructors["constructor_id"].dropna().astype(str)),
+            known_drivers=known_drivers,
+            known_constructors=known_constructors,
         )
     else:
         raise FileNotFoundError(
