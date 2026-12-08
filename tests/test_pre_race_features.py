@@ -92,15 +92,44 @@ def test_population_and_grid_are_taken_from_independent_starting_grid():
     assert driver_a["grid"] == 7
 
 
-def test_starting_grid_and_result_population_mismatch_fails_closed():
+def test_final_grid_defines_population_when_grid_and_results_differ():
     races, results, qualifying = _inputs()
     starting_grid = _starting_grid_from_fixture_results(results)
-    starting_grid = starting_grid[
-        ~((starting_grid["round"] == 1) & (starting_grid["driver_id"] == "driver-b"))
-    ].copy()
 
-    with pytest.raises(ValueError, match="Starting-grid/result population mismatch"):
-        build_pre_race_features(races, results, qualifying, starting_grid)
+    # A driver on the published grid remains eligible even without a result row.
+    starting_grid = pd.concat(
+        [
+            starting_grid,
+            pd.DataFrame([{
+                "season": 2020, "round": 1, "driver_id": "grid-only-driver",
+                "constructor_id": "team-c", "grid": 3,
+            }]),
+        ],
+        ignore_index=True,
+    )
+    # A result-only record must not add a prediction row.
+    results = pd.concat(
+        [
+            results,
+            pd.DataFrame([{
+                "season": 2020, "round": 1, "driver_id": "result-only-driver",
+                "constructor_id": "team-d", "grid": 0, "position": 4,
+                "points": 0, "status": "Finished",
+            }]),
+        ],
+        ignore_index=True,
+    )
+
+    features = build_pre_race_features(races, results, qualifying, starting_grid)
+    first = features[features["round"] == 1]
+
+    assert set(first["driver_id"]) == {
+        "driver-a", "driver-b", "grid-only-driver",
+    }
+    grid_only = first[first["driver_id"] == "grid-only-driver"].iloc[0]
+    assert grid_only["grid"] == 3
+    assert grid_only["field_size"] == 3
+    assert grid_only["winner"] == 0
 
 
 def test_features_use_only_prior_race_history():
