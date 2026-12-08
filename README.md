@@ -48,7 +48,7 @@ data/raw/fia/<season>/starting_grid.json
 
 The required fields, revision rules, pit-lane handling, withdrawal handling, and acceptance checks are documented in `docs/FIA_FINAL_GRID_CONTRACT.md` and `docs/PHASE2_FINAL_GRID_AUDIT.md`.
 
-OpenF1 starting-grid normalization remains a compatibility path for existing 2023+ experiments only. It is not sufficient evidence for Phase 2 final-grid acceptance. For 2018–2022, a curated FIA final-grid input is required. Do not manufacture missing grids from race results.
+Normalization requires a curated FIA final-grid input for every season, 2018–2025. OpenF1 grid data may be retained for exploratory comparison, but it is never accepted as a substitute for the FIA contract. Do not manufacture missing grids from OpenF1 or race results.
 
 ## Build historical race-state features
 
