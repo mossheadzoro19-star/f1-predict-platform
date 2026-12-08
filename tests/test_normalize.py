@@ -111,6 +111,33 @@ def _write_identity_catalogues(base, driver_id="hamilton", constructor_id="ferra
     }), encoding="utf-8")
 
 
+def _write_fia_identity_registry(base, season, include_reserve=False):
+    rows = [
+        {
+            "entity_type": "driver", "canonical_id": "hamilton", "season": season,
+            "raw_name": "Lewis Hamilton", "source_system": "fia",
+            "source_record_id": f"{season}-hamilton", "source_url": "https://www.fia.com/",
+            "review_status": "accepted", "reviewed_by": "test-reviewer",
+        },
+        {
+            "entity_type": "constructor", "canonical_id": "ferrari", "season": season,
+            "raw_name": "Ferrari", "source_system": "fia",
+            "source_record_id": f"{season}-ferrari", "source_url": "https://www.fia.com/",
+            "review_status": "accepted", "reviewed_by": "test-reviewer",
+        },
+    ]
+    if include_reserve:
+        rows.append({
+            "entity_type": "driver", "canonical_id": "reserve_driver", "season": season,
+            "raw_name": "Reserve Driver", "source_system": "fia",
+            "source_record_id": f"{season}-reserve", "source_url": "https://www.fia.com/",
+            "review_status": "accepted", "reviewed_by": "test-reviewer",
+        })
+    registry_dir = base / "raw" / "fia"
+    registry_dir.mkdir(parents=True, exist_ok=True)
+    (registry_dir / "identity_registry.json").write_text(json.dumps(rows), encoding="utf-8")
+
+
 def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkeypatch):
     results_payload, qualifying_payload = _payload()
     staging_root = tmp_path / "staging"
@@ -147,6 +174,7 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
     (fia_dir / "starting_grid.json").write_text(
         json.dumps([fia_record, fia_reserve_record]), encoding="utf-8"
     )
+    _write_fia_identity_registry(staging_root, 2025, include_reserve=True)
 
     monkeypatch.setattr(normalization, "ROOT", tmp_path)
     canonical_output = tmp_path / "data" / "processed" / "jolpica" / "2025"
@@ -233,6 +261,7 @@ def test_normalize_pre_2023_season_from_fia_grid_without_openf1(tmp_path):
     (fia_dir / "starting_grid.json").write_text(
         json.dumps([fia_record]), encoding="utf-8"
     )
+    _write_fia_identity_registry(tmp_path, 2022)
 
     paths = normalize_season(2022, data_root=tmp_path)
 
