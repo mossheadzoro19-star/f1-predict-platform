@@ -93,12 +93,17 @@ def test_openf1_grid_ingestion_saves_race_grid_and_driver_metadata(tmp_path, mon
     monkeypatch.setattr(historical, "ROOT", tmp_path)
     monkeypatch.setattr(historical, "OpenF1Client", FakeClient)
 
-    paths = historical.ingest_openf1(2025)
+    canonical = tmp_path / "data/raw/openf1/2025/starting_grid.json"
+    canonical.parent.mkdir(parents=True)
+    canonical.write_text('{"canonical": true}', encoding="utf-8")
+    staging_root = tmp_path / "staging"
+    paths = historical.ingest_openf1(2025, data_root=staging_root)
 
     assert [path.name for path in paths] == [
         "sessions.json", "starting_grid.json", "metadata.json"
     ]
-    payload = json.loads((tmp_path / "data/raw/openf1/2025/starting_grid.json").read_text())
+    assert canonical.read_text(encoding="utf-8") == '{"canonical": true}'
+    payload = json.loads((staging_root / "raw/openf1/2025/starting_grid.json").read_text())
     assert payload[0]["session"]["session_key"] == 9876
     assert payload[0]["starting_grid"] == [{"driver_number": 1, "position": 1}]
     assert payload[0]["drivers"] == [{"driver_number": 1, "name_acronym": "VER"}]
