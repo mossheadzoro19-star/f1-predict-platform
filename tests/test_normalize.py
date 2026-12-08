@@ -168,9 +168,9 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
     results_payload, qualifying_payload = _payload()
     staging_root = tmp_path / "staging"
     jolpica_dir = staging_root / "raw" / "jolpica" / "2025"
-    openf1_dir = staging_root / "raw" / "openf1" / "2025"
+    fia_dir = staging_root / "raw" / "fia" / "2025"
     jolpica_dir.mkdir(parents=True)
-    openf1_dir.mkdir(parents=True)
+    fia_dir.mkdir(parents=True)
 
     (jolpica_dir / "races.json").write_text(
         json.dumps({"MRData": {"RaceTable": {"Races": [
@@ -180,8 +180,17 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
     )
     (jolpica_dir / "results.json").write_text(json.dumps(results_payload), encoding="utf-8")
     (jolpica_dir / "qualifying.json").write_text(json.dumps(qualifying_payload), encoding="utf-8")
-    (openf1_dir / "starting_grid.json").write_text(
-        json.dumps(_openf1_grid_payload()), encoding="utf-8"
+    fia_record = {
+        "season": 2025, "round": 1, "driver_id": "hamilton",
+        "constructor_id": "ferrari", "grid_position": 1, "start_type": "grid",
+        "car_number_raw": "44", "driver_name_raw": "Lewis Hamilton",
+        "constructor_name_raw": "Ferrari", "penalty_text": "",
+        "source_document_id": "FIA-2025-001",
+        "source_url": "https://fia.example/final-grid.pdf",
+        "document_published_at": "2025-03-01T12:00:00Z",
+    }
+    (fia_dir / "starting_grid.json").write_text(
+        json.dumps([fia_record]), encoding="utf-8"
     )
 
     monkeypatch.setattr(normalization, "ROOT", tmp_path)
@@ -197,6 +206,27 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
     assert all(path.exists() for path in paths)
     assert sentinel.read_text(encoding="utf-8") == "canonical data must remain untouched"
     assert not list(canonical_output.glob("*.parquet"))
+
+
+
+
+def test_normalize_2025_rejects_openf1_as_fia_evidence(tmp_path):
+    import pytest
+
+    results_payload, qualifying_payload = _payload()
+    base = tmp_path / "raw" / "jolpica" / "2025"
+    base.mkdir(parents=True)
+    (base / "races.json").write_text(json.dumps(results_payload), encoding="utf-8")
+    (base / "results.json").write_text(json.dumps(results_payload), encoding="utf-8")
+    (base / "qualifying.json").write_text(json.dumps(qualifying_payload), encoding="utf-8")
+    openf1_dir = tmp_path / "raw" / "openf1" / "2025"
+    openf1_dir.mkdir(parents=True)
+    (openf1_dir / "starting_grid.json").write_text(
+        json.dumps(_openf1_grid_payload()), encoding="utf-8"
+    )
+
+    with pytest.raises(FileNotFoundError, match="Every season requires curated FIA"):
+        normalize_season(2025, data_root=tmp_path)
 
 
 
