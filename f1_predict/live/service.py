@@ -362,6 +362,8 @@ class RaceIntelligenceService:
                         "driver": info.get("full_name", f"Driver {number}"),
                         "code": code or str(number),
                         "position": position,
+                        "grid_position": None,
+                        "start_type": None,
                         "prior_probability": prior,
                         "raw_probability": prior * live_position_weight(position),
                         "team": info.get("team_name"),
@@ -422,7 +424,17 @@ class RaceIntelligenceService:
                     "driver_number": None,
                     "driver": info.get("name", str(row.driver_id)),
                     "code": info.get("code") or str(row.driver_id),
-                    "position": int(row.grid) if pd.notna(row.grid) else None,
+                    "position": None,
+                    "grid_position": (
+                        int(row.grid)
+                        if "start_type" in self.features.columns and pd.notna(row.grid)
+                        else None
+                    ),
+                    "start_type": (
+                        str(row.start_type)
+                        if "start_type" in self.features.columns and pd.notna(row.start_type)
+                        else None
+                    ),
                     "prior_probability": probability,
                     "win_probability": probability,
                     "team": None,
