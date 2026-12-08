@@ -152,3 +152,94 @@ def test_duplicate_pitstop_is_rejected():
     }
     with pytest.raises(ValueError, match="Duplicate pit-stop"):
         JolpicaClient._merge_race_pages("2024/1/pitstops/", [first, second])
+
+
+
+def test_get_all_preserves_provider_total_and_records_page_audit(monkeypatch):
+    from unittest.mock import Mock
+
+    from f1_predict.data_sources import jolpica
+
+    class DummyHttpClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(jolpica.httpx, "Client", lambda **kwargs: DummyHttpClient())
+    client = JolpicaClient(request_delay_seconds=0)
+    calls = []
+
+    def fake_get_json(http_client, path, *, limit=100, offset=0):
+        calls.append((path, limit, offset))
+        record = {"Driver": {"driverId": f"driver-{offset}"}}
+        return {
+            "MRData": {
+                "total": "2",
+                "limit": str(limit),
+                "offset": str(offset),
+                "RaceTable": {
+                    "Races": [_race_fragment("Results", [record])]
+                },
+            }
+        }
+
+    monkeypatch.setattr(client, "_get_json", fake_get_json)
+    payload = client._get_all("2024/results/")
+
+    assert calls == [
+        ("2024/results/", 100, 0),
+        ("2024/results/", 100, 1),
+    ]
+    assert payload["MRData"]["total"] == "2"
+    assert payload["MRData"]["limit"] == "100"
+    assert payload["MRData"]["offset"] == "0"
+    assert len(payload["MRData"]["RaceTable"]["Races"]) == 1
+    assert len(payload["MRData"]["RaceTable"]["Races"][0]["Results"]) == 2
+    audit = payload["F1PredictIngestion"]["pagination"]
+    assert audit["provider_total_records"] == 2
+    assert audit["retrieved_records"] == 2
+    assert audit["page_count"] == 2
+
+
+def test_get_all_rejects_provider_total_changes_between_pages(monkeypatch):
+    from f1_predict.data_sources import jolpica
+
+    class DummyHttpClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(jolpica.httpx, "Client", lambda **kwargs: DummyHttpClient())
+    client = JolpicaClient(request_delay_seconds=0)
+    payloads = iter([
+        {
+            "MRData": {
+                "total": "2",
+                "RaceTable": {
+                    "Races": [_race_fragment("Results", [
+                        {"Driver": {"driverId": "a"}}
+                    ])]
+                },
+            }
+        },
+        {
+            "MRData": {
+                "total": "3",
+                "RaceTable": {
+                    "Races": [_race_fragment("Results", [
+                        {"Driver": {"driverId": "b"}}
+                    ])]
+                },
+            }
+        },
+    ])
+    monkeypatch.setattr(
+        client, "_get_json", lambda *args, **kwargs: next(payloads)
+    )
+
+    with pytest.raises(ValueError, match="total changed across pages"):
+        client._get_all("2024/results/")
