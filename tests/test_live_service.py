@@ -46,3 +46,48 @@ def test_replay_fallback_is_not_marked_as_replayable():
     result = service._replay_fallback("provider unavailable")
     assert result.mode == "FALLBACK"
     assert result.replay_available is False
+
+
+def test_fallback_exposes_fia_grid_fields_without_conflating_race_position():
+    import pandas as pd
+
+    service = object.__new__(RaceIntelligenceService)
+    service.model_season = 2025
+    service.features = pd.DataFrame([
+        {"season": 2025, "round": 1, "driver_id": "ham", "grid": 1, "start_type": "grid"},
+        {"season": 2025, "round": 1, "driver_id": "gas", "grid": pd.NA, "start_type": "pit_lane"},
+    ])
+    service.prior_predictions = {"ham": 0.8, "gas": 0.2}
+    service._driver_identity = lambda: {
+        "ham": {"code": "HAM", "name": "Lewis Hamilton"},
+        "gas": {"code": "GAS", "name": "Pierre Gasly"},
+    }
+
+    result = service._replay_fallback("provider unavailable")
+    rows = {row["code"]: row for row in result.drivers}
+
+    assert rows["HAM"]["grid_position"] == 1
+    assert rows["HAM"]["start_type"] == "grid"
+    assert rows["HAM"]["position"] is None
+    assert rows["GAS"]["grid_position"] is None
+    assert rows["GAS"]["start_type"] == "pit_lane"
+    assert rows["GAS"]["position"] is None
+
+
+def test_fallback_does_not_treat_legacy_grid_as_verified_fia_grid():
+    import pandas as pd
+
+    service = object.__new__(RaceIntelligenceService)
+    service.model_season = 2025
+    service.features = pd.DataFrame([
+        {"season": 2025, "round": 1, "driver_id": "ver", "grid": 1}
+    ])
+    service.prior_predictions = {"ver": 1.0}
+    service._driver_identity = lambda: {
+        "ver": {"code": "VER", "name": "Max Verstappen"}
+    }
+
+    row = service._replay_fallback("provider unavailable").drivers[0]
+    assert row["grid_position"] is None
+    assert row["start_type"] is None
+    assert row["position"] is None
