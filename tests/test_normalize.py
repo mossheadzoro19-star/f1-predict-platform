@@ -197,3 +197,60 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
     assert all(path.exists() for path in paths)
     assert sentinel.read_text(encoding="utf-8") == "canonical data must remain untouched"
     assert not list(canonical_output.glob("*.parquet"))
+
+
+
+def test_normalize_pre_2023_season_from_fia_grid_without_openf1(tmp_path):
+    results_payload, qualifying_payload = _payload()
+    races_payload = {
+        "MRData": {
+            "RaceTable": {
+                "Races": [{
+                    **results_payload["MRData"]["RaceTable"]["Races"][0],
+                    "season": "2022",
+                    "round": "1",
+                }]
+            }
+        }
+    }
+    results_payload["MRData"]["RaceTable"]["Races"][0]["season"] = "2022"
+    results_payload["MRData"]["RaceTable"]["Races"][0]["round"] = "1"
+    qualifying_payload["MRData"]["RaceTable"]["Races"][0]["season"] = "2022"
+    qualifying_payload["MRData"]["RaceTable"]["Races"][0]["round"] = "1"
+
+    base = tmp_path / "raw" / "jolpica" / "2022"
+    base.mkdir(parents=True)
+    (base / "races.json").write_text(json.dumps(races_payload), encoding="utf-8")
+    (base / "results.json").write_text(json.dumps(results_payload), encoding="utf-8")
+    (base / "qualifying.json").write_text(json.dumps(qualifying_payload), encoding="utf-8")
+
+    fia_dir = tmp_path / "raw" / "fia" / "2022"
+    fia_dir.mkdir(parents=True)
+    fia_record = {
+        "season": 2022,
+        "round": 1,
+        "driver_id": "hamilton",
+        "constructor_id": "ferrari",
+        "grid_position": 1,
+        "start_type": "grid",
+        "car_number_raw": "44",
+        "driver_name_raw": "Lewis Hamilton",
+        "constructor_name_raw": "Ferrari",
+        "penalty_text": "",
+        "source_document_id": "FIA-2022-001",
+        "source_url": "https://fia.example/final-grid.pdf",
+        "document_published_at": "2022-03-20T12:00:00Z",
+    }
+    (fia_dir / "starting_grid.json").write_text(
+        json.dumps([fia_record]), encoding="utf-8"
+    )
+
+    paths = normalize_season(2022, data_root=tmp_path)
+
+    assert len(paths) == 6
+    grid = __import__("pandas").read_parquet(
+        tmp_path / "processed" / "jolpica" / "2022" / "starting_grid.parquet"
+    )
+    assert grid.loc[0, "driver_id"] == "hamilton"
+    assert grid.loc[0, "grid"] == 1
+    assert grid.loc[0, "source_document_id"] == "FIA-2022-001"
