@@ -95,6 +95,20 @@ def test_normalize_entities_uses_stable_ids():
 
 
 
+def _write_identity_catalogues(base, driver_id="hamilton", constructor_id="ferrari"):
+    (base / "driver_catalogue.json").write_text(json.dumps({
+        "MRData": {"DriverTable": {"Drivers": [{
+            "driverId": driver_id, "givenName": "Lewis", "familyName": "Hamilton",
+            "code": "HAM", "permanentNumber": "44", "nationality": "British"
+        }]}}
+    }), encoding="utf-8")
+    (base / "constructor_catalogue.json").write_text(json.dumps({
+        "MRData": {"ConstructorTable": {"Constructors": [{
+            "constructorId": constructor_id, "name": "Ferrari", "nationality": "Italian"
+        }]}}
+    }), encoding="utf-8")
+
+
 def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkeypatch):
     results_payload, qualifying_payload = _payload()
     staging_root = tmp_path / "staging"
@@ -111,6 +125,7 @@ def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkey
     )
     (jolpica_dir / "results.json").write_text(json.dumps(results_payload), encoding="utf-8")
     (jolpica_dir / "qualifying.json").write_text(json.dumps(qualifying_payload), encoding="utf-8")
+    _write_identity_catalogues(jolpica_dir)
     fia_record = {
         "season": 2025, "round": 1, "driver_id": "hamilton",
         "constructor_id": "ferrari", "grid_position": 1, "start_type": "grid",
@@ -151,6 +166,7 @@ def test_normalize_2025_rejects_openf1_as_fia_evidence(tmp_path):
     (base / "races.json").write_text(json.dumps(results_payload), encoding="utf-8")
     (base / "results.json").write_text(json.dumps(results_payload), encoding="utf-8")
     (base / "qualifying.json").write_text(json.dumps(qualifying_payload), encoding="utf-8")
+    _write_identity_catalogues(base)
     openf1_dir = tmp_path / "raw" / "openf1" / "2025"
     openf1_dir.mkdir(parents=True)
     (openf1_dir / "starting_grid.json").write_text("[]", encoding="utf-8")
@@ -182,6 +198,7 @@ def test_normalize_pre_2023_season_from_fia_grid_without_openf1(tmp_path):
     (base / "races.json").write_text(json.dumps(races_payload), encoding="utf-8")
     (base / "results.json").write_text(json.dumps(results_payload), encoding="utf-8")
     (base / "qualifying.json").write_text(json.dumps(qualifying_payload), encoding="utf-8")
+    _write_identity_catalogues(base)
 
     fia_dir = tmp_path / "raw" / "fia" / "2022"
     fia_dir.mkdir(parents=True)
