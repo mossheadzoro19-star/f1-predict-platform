@@ -106,3 +106,20 @@ def test_fia_grid_rejects_incomplete_event_coverage():
             known_drivers={"hamilton"},
             known_constructors={"mercedes"},
         )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("driver_name_raw", "   ", "Empty raw FIA identity field"),
+        ("constructor_name_raw", "", "Empty raw FIA identity field"),
+        ("car_number_raw", None, "Empty raw FIA identity field"),
+        ("source_url", "https://", "Incomplete FIA document provenance"),
+        ("document_published_at", "not-a-date", "Invalid FIA document publication timestamp"),
+        ("document_published_at", "2024-03-02T18:00:00", "must include timezone"),
+        ("grid_position", True, "Invalid FIA grid position"),
+    ],
+)
+def test_fia_grid_rejects_invalid_raw_identity_and_provenance(field, value, message):
+    with pytest.raises(ValueError, match=message):
+        _normalize([_record(**{field: value})])
