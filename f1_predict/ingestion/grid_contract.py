@@ -157,6 +157,9 @@ def normalize_fia_starting_grid(
         raise ValueError("FIA final-grid input contains no eligible starters")
     if frame.duplicated(["season", "round", "driver_id"]).any():
         raise ValueError("Normalized FIA grid has duplicate race/driver keys")
+    # Keep grid positions as nullable integers. A float column would turn
+    # pit-lane nulls into NaN and lose the integer schema contract.
+    frame["grid"] = pd.array(frame["grid"], dtype="Int64")
     return frame.sort_values(
         ["season", "round", "grid"], na_position="last", kind="stable"
     ).reset_index(drop=True)
