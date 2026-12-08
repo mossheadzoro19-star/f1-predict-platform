@@ -84,7 +84,7 @@ def cleanup_legacy_jolpica_files(year: int) -> None:
     legacy_path.unlink(missing_ok=True)
 
 
-def ingest_openf1(year: int) -> list[Path]:
+def ingest_openf1(year: int, data_root: Path | None = None) -> list[Path]:
     """Ingest OpenF1 race sessions and their independently published grids.
 
     OpenF1 historical starting-grid coverage begins in 2023. This importer
@@ -129,10 +129,10 @@ def ingest_openf1(year: int) -> list[Path]:
             "drivers": drivers,
         })
 
-    sessions_path = _write_json("openf1", year, "sessions.json", sessions)
-    grid_path = _write_json("openf1", year, "starting_grid.json", grid_records)
+    sessions_path = _write_json("openf1", year, "sessions.json", sessions, data_root)
+    grid_path = _write_json("openf1", year, "starting_grid.json", grid_records, data_root)
     metadata = _write_metadata(
-        "openf1", year, ["/v1/sessions", "/v1/starting_grid", "/v1/drivers"]
+        "openf1", year, ["/v1/sessions", "/v1/starting_grid", "/v1/drivers"], data_root
     )
     return [sessions_path, grid_path, metadata]
 
@@ -186,18 +186,23 @@ def main() -> None:
         parser.error("--start-year and --end-year must be provided together")
     if not range_mode and args.year is None:
         parser.error("--year is required unless --start-year and --end-year are provided")
-    if range_mode and args.source != "jolpica":
-        parser.error("multi-season mode currently supports --source jolpica only")
-    if args.data_root is not None and args.source != "jolpica":
-        parser.error("--data-root staging is currently supported for Jolpica only")
-
     if range_mode:
-        results = ingest_jolpica_range(
-            args.start_year,
-            args.end_year,
-            args.pause_seconds,
-            data_root=args.data_root,
-        )
+        if args.start_year > args.end_year:
+            parser.error("--start-year must be <= --end-year")
+        if args.source in ("openf1", "both") and args.start_year < 2023:
+            parser.error("OpenF1 starting-grid ingestion is supported only from 2023; choose a range starting in 2023 or later.")
+        results: dict[int, list[Path]] = {}
+        for year in range(args.start_year, args.end_year + 1):
+            year_paths: list[Path] = []
+            if args.source in ("jolpica", "both"):
+                year_paths.extend(ingest_jolpica(year, data_root=args.data_root))
+                if args.data_root is None:
+                    cleanup_legacy_jolpica_files(year)
+            if args.source in ("openf1", "both"):
+                year_paths.extend(ingest_openf1(year, data_root=args.data_root))
+            results[year] = year_paths
+            if year < args.end_year and args.pause_seconds:
+                time.sleep(args.pause_seconds)
         print("\nMulti-season ingestion complete:")
         for year, paths in results.items():
             print(f"  {year}: {len(paths)} files")
@@ -209,7 +214,7 @@ def main() -> None:
         if args.data_root is None:
             cleanup_legacy_jolpica_files(args.year)
     if args.source in ("openf1", "both"):
-        paths.extend(ingest_openf1(args.year))
+        paths.extend(ingest_openf1(args.year, data_root=args.data_root))
 
     print("Ingestion complete:")
     for path in paths:

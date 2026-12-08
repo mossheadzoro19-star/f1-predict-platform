@@ -1,9 +1,13 @@
+import json
+
+import f1_predict.ingestion.normalize as normalization
 from f1_predict.ingestion.normalize import (
     normalize_entities,
     normalize_openf1_starting_grid,
     normalize_qualifying,
     normalize_races,
     normalize_results,
+    normalize_season,
 )
 
 
@@ -157,3 +161,39 @@ def test_normalize_openf1_starting_grid_rejects_unmapped_driver():
         normalize_openf1_starting_grid(
             payload, races, drivers, qualifying, results
         )
+
+
+
+def test_normalize_season_uses_staging_for_all_reads_and_writes(tmp_path, monkeypatch):
+    results_payload, qualifying_payload = _payload()
+    staging_root = tmp_path / "staging"
+    jolpica_dir = staging_root / "raw" / "jolpica" / "2025"
+    openf1_dir = staging_root / "raw" / "openf1" / "2025"
+    jolpica_dir.mkdir(parents=True)
+    openf1_dir.mkdir(parents=True)
+
+    (jolpica_dir / "races.json").write_text(
+        json.dumps({"MRData": {"RaceTable": {"Races": [
+            results_payload["MRData"]["RaceTable"]["Races"][0]
+        ]}}}),
+        encoding="utf-8",
+    )
+    (jolpica_dir / "results.json").write_text(json.dumps(results_payload), encoding="utf-8")
+    (jolpica_dir / "qualifying.json").write_text(json.dumps(qualifying_payload), encoding="utf-8")
+    (openf1_dir / "starting_grid.json").write_text(
+        json.dumps(_openf1_grid_payload()), encoding="utf-8"
+    )
+
+    monkeypatch.setattr(normalization, "ROOT", tmp_path)
+    canonical_output = tmp_path / "data" / "processed" / "jolpica" / "2025"
+    canonical_output.mkdir(parents=True)
+    sentinel = canonical_output / "sentinel.txt"
+    sentinel.write_text("canonical data must remain untouched", encoding="utf-8")
+
+    paths = normalize_season(2025, data_root=staging_root)
+
+    assert len(paths) == 6
+    assert all(path.is_relative_to(staging_root) for path in paths)
+    assert all(path.exists() for path in paths)
+    assert sentinel.read_text(encoding="utf-8") == "canonical data must remain untouched"
+    assert not list(canonical_output.glob("*.parquet"))
