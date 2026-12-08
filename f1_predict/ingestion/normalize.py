@@ -321,31 +321,53 @@ def normalize_season(year: int, data_root: Path | None = None) -> list[Path]:
     drivers, constructors = normalize_entities(results_payload, qualifying_payload)
 
     starting_grid: pd.DataFrame | None = None
-    if year >= 2023:
-        base = data_root if data_root is not None else ROOT / "data"
+    base = data_root if data_root is not None else ROOT / "data"
+    expected_events = set(
+        zip(races["season"].astype(int), races["round"].astype(int))
+    )
+    fia_path = base / "raw" / "fia" / str(year) / "starting_grid.json"
+    if fia_path.exists():
+        from f1_predict.ingestion.grid_contract import normalize_fia_starting_grid
+
+        fia_records = json.loads(fia_path.read_text(encoding="utf-8"))
+        starting_grid = normalize_fia_starting_grid(
+            fia_records,
+            season=year,
+            expected_events=expected_events,
+            known_drivers=set(drivers["driver_id"].dropna().astype(str)),
+            known_constructors=set(constructors["constructor_id"].dropna().astype(str)),
+        )
+    elif year >= 2023:
+        # Compatibility path for existing OpenF1 experiments. This is not
+        # sufficient evidence for Phase 2 final-grid acceptance: OpenF1 does
+        # not encode the complete FIA pit-lane/withdrawal/revision contract.
         openf1_path = base / "raw" / "openf1" / str(year) / "starting_grid.json"
         if not openf1_path.exists():
             raise FileNotFoundError(
-                f"Missing independent OpenF1 starting-grid input: {openf1_path}. "
-                "Run historical ingestion with --source both; race-result grid values "
-                "are not an allowed fallback."
+                f"Missing authoritative FIA final-grid input: {fia_path}. "
+                "OpenF1 compatibility input is also missing; race-result grid "
+                "values are never an allowed fallback."
             )
         openf1_payload = json.loads(openf1_path.read_text(encoding="utf-8"))
         starting_grid = normalize_openf1_starting_grid(
             openf1_payload, races, drivers, qualifying, results
         )
-        expected_events = set(
-            zip(races["season"].astype(int), races["round"].astype(int))
+        starting_grid["start_type"] = "grid"
+    else:
+        raise FileNotFoundError(
+            f"Missing authoritative FIA final-grid input: {fia_path}. "
+            "OpenF1 historical starting-grid coverage is unavailable for this season."
         )
-        actual_events = set(
-            zip(starting_grid["season"].astype(int), starting_grid["round"].astype(int))
+
+    actual_events = set(
+        zip(starting_grid["season"].astype(int), starting_grid["round"].astype(int))
+    )
+    if expected_events != actual_events:
+        raise ValueError(
+            f"Final starting-grid event coverage mismatch for {year}: "
+            f"missing={sorted(expected_events - actual_events)}, "
+            f"unexpected={sorted(actual_events - expected_events)}"
         )
-        if expected_events != actual_events:
-            raise ValueError(
-                f"OpenF1 starting-grid event coverage mismatch for {year}: "
-                f"missing={sorted(expected_events - actual_events)}, "
-                f"unexpected={sorted(actual_events - expected_events)}"
-            )
 
     paths = [
         _write(races, year, "races", data_root),
