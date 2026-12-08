@@ -279,6 +279,82 @@ class JolpicaClient:
         }
         return result
 
+
+    def _get_catalogue(self, path: str, table_key: str, records_key: str) -> dict[str, Any]:
+        """Fetch a paginated top-level entity catalogue (not a RaceTable)."""
+        pages: list[dict[str, Any]] = []
+        first_payload: dict[str, Any] | None = None
+        provider_total: int | None = None
+        offset, requested_limit = 0, 100
+
+        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+            while True:
+                payload = self._get_json(client, path, limit=requested_limit, offset=offset)
+                if first_payload is None:
+                    first_payload = payload
+                mrdata = payload.get("MRData", {})
+                if not isinstance(mrdata, dict):
+                    raise TypeError(f"Unexpected MRData payload from {path}")
+                table = mrdata.get(table_key, {})
+                if not isinstance(table, dict):
+                    raise TypeError(f"Unexpected {table_key} payload from {path}")
+                records = table.get(records_key, [])
+                if not isinstance(records, list):
+                    raise TypeError(f"Expected {records_key} list from {path}")
+                try:
+                    total = int(mrdata["total"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise ValueError(f"Missing or invalid Jolpica total for {path}") from exc
+                if provider_total is None:
+                    provider_total = total
+                elif total != provider_total:
+                    raise ValueError(f"Jolpica total changed across pages for {path}: {provider_total} != {total}")
+                if len(records) == 0 and offset < total:
+                    raise RuntimeError(f"Jolpica catalogue pagination made no progress for {path} at {offset}/{total}")
+                if offset + len(records) > total:
+                    raise ValueError(f"Jolpica catalogue page exceeds provider total for {path}")
+                pages.extend(records)
+                if offset + len(records) >= total:
+                    break
+                offset += len(records)
+
+        if first_payload is None or provider_total is None:
+            raise RuntimeError(f"Jolpica returned no response for {path}")
+        identifiers = []
+        id_key = "driverId" if records_key == "Drivers" else "constructorId"
+        for record in pages:
+            identifier = record.get(id_key) if isinstance(record, dict) else None
+            if not identifier:
+                raise ValueError(f"Jolpica {records_key} record missing {id_key}")
+            identifiers.append(str(identifier))
+        if len(identifiers) != len(set(identifiers)):
+            raise ValueError(f"Duplicate {id_key} in Jolpica {records_key} catalogue")
+        if len(pages) != provider_total:
+            raise ValueError(f"Incomplete Jolpica {records_key} catalogue: {len(pages)} != {provider_total}")
+
+        result = dict(first_payload)
+        result["MRData"] = dict(first_payload["MRData"])
+        result["MRData"][table_key] = dict(first_payload["MRData"][table_key])
+        result["MRData"][table_key][records_key] = pages
+        result["F1PredictIngestion"] = {
+            "catalogue": {
+                "endpoint": path,
+                "provider_total_records": provider_total,
+                "retrieved_records": len(pages),
+                "page_count": (provider_total + requested_limit - 1) // requested_limit,
+                "duplicate_ids_rejected": True,
+            }
+        }
+        return result
+
+    def get_driver_catalogue(self) -> dict[str, Any]:
+        """Return the independent all-time driver identity catalogue."""
+        return self._get_catalogue("drivers/", "DriverTable", "Drivers")
+
+    def get_constructor_catalogue(self) -> dict[str, Any]:
+        """Return the independent all-time constructor identity catalogue."""
+        return self._get_catalogue("constructors/", "ConstructorTable", "Constructors")
+
     def get_season_schedule(self, year: int) -> dict[str, Any]:
         """Return all races scheduled in a season."""
         return self._get_all(f"{year}/races/")
