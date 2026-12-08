@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
+from urllib.parse import urlparse
 
 import pandas as pd
 
@@ -63,6 +65,9 @@ def normalize_fia_starting_grid(
         seen_events.add(event)
         driver_id = str(record["driver_id"]).strip()
         constructor_id = str(record["constructor_id"]).strip()
+        for field in ("car_number_raw", "driver_name_raw", "constructor_name_raw"):
+            if record[field] is None or not str(record[field]).strip():
+                raise ValueError(f"Empty raw FIA identity field {field!r} at {event}")
         if not driver_id or driver_id not in known_drivers:
             raise ValueError(
                 f"Unresolved FIA driver identity at {event}: {record.get('driver_name_raw')!r}"
@@ -86,6 +91,8 @@ def normalize_fia_starting_grid(
         if start_type == "grid":
             if raw_position is None:
                 raise ValueError(f"Numbered FIA grid starter has null position: {driver_key}")
+            if isinstance(raw_position, bool):
+                raise ValueError(f"Invalid FIA grid position for {driver_key}: {raw_position}")
             position = int(raw_position)
             if position <= 0 or float(raw_position) != position:
                 raise ValueError(f"Invalid FIA grid position for {driver_key}: {raw_position}")
@@ -103,8 +110,20 @@ def normalize_fia_starting_grid(
         document_id = str(record["source_document_id"]).strip()
         source_url = str(record["source_url"]).strip()
         published_at = str(record["document_published_at"]).strip()
-        if not document_id or not source_url.startswith("https://") or not published_at:
+        parsed_url = urlparse(source_url)
+        if not document_id or parsed_url.scheme != "https" or not parsed_url.netloc or not published_at:
             raise ValueError(f"Incomplete FIA document provenance at {event}: {record}")
+        try:
+            publication_time = datetime.fromisoformat(published_at)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid FIA document publication timestamp at {event}: {published_at!r}"
+            ) from exc
+        if publication_time.tzinfo is None or publication_time.utcoffset() is None:
+            raise ValueError(
+                f"FIA document publication timestamp must include timezone at {event}: "
+                f"{published_at!r}"
+            )
 
         source_key = (document_id, source_url)
         event_sources = seen_event_sources.setdefault(event, set())
