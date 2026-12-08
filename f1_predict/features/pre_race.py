@@ -100,17 +100,26 @@ def build_pre_race_features(
         raise ValueError("starting_grid contains duplicate race/driver keys")
     if starting_grid[["driver_id", "constructor_id"]].isna().any().any():
         raise ValueError("starting_grid contains missing driver or constructor IDs")
-    grid_positions = pd.to_numeric(starting_grid["grid"], errors="coerce")
-    if (
-        grid_positions.isna().any()
-        or (grid_positions <= 0).any()
-        or (grid_positions % 1 != 0).any()
-    ):
-        raise ValueError("starting_grid contains missing or invalid grid positions")
     starting_grid = starting_grid.copy()
+    if "start_type" not in starting_grid.columns:
+        starting_grid["start_type"] = "grid"
+    starting_grid["start_type"] = starting_grid["start_type"].fillna("grid").astype(str).str.lower()
+    invalid_start_types = set(starting_grid["start_type"]) - {"grid", "pit_lane"}
+    if invalid_start_types:
+        raise ValueError(f"starting_grid contains non-eligible or unknown start types: {sorted(invalid_start_types)}")
+    grid_positions = pd.to_numeric(starting_grid["grid"], errors="coerce")
+    numbered = starting_grid["start_type"].eq("grid")
+    pit_lane = starting_grid["start_type"].eq("pit_lane")
+    if (
+        grid_positions[numbered].isna().any()
+        or (grid_positions[numbered] <= 0).any()
+        or (grid_positions[numbered] % 1 != 0).any()
+        or grid_positions[pit_lane].notna().any()
+    ):
+        raise ValueError("starting_grid has invalid positions: grid starters need positive integers; pit-lane starters need null grid")
     starting_grid["driver_id"] = starting_grid["driver_id"].astype(str)
     starting_grid["constructor_id"] = starting_grid["constructor_id"].astype(str)
-    starting_grid["grid"] = grid_positions.astype(int)
+    starting_grid["grid"] = grid_positions.astype("Int64")
 
     race_rows = races.copy()
     race_rows["_date"] = pd.to_datetime(race_rows["date"], errors="coerce")
@@ -244,6 +253,7 @@ def build_pre_race_features(
                 "constructor_lineage_id": lineage_id,
                 "field_size": field_size,
                 "grid": entrant.get("grid"),
+                "start_type": entrant.get("start_type", "grid"),
                 "qualifying_position": None if qrow is None else qrow.get("position"),
                 "q1_seconds": None if qrow is None else _seconds(qrow.get("q1")),
                 "q2_seconds": None if qrow is None else _seconds(qrow.get("q2")),
