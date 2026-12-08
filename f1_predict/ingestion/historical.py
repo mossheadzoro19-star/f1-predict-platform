@@ -58,6 +58,8 @@ def ingest_jolpica(year: int, data_root: Path | None = None) -> list[Path]:
         ("races.json", client.get_season_schedule(year)),
         ("results.json", client.get_season_results(year)),
         ("qualifying.json", client.get_season_qualifying(year)),
+        ("driver_catalogue.json", client.get_driver_catalogue()),
+        ("constructor_catalogue.json", client.get_constructor_catalogue()),
     ]
     paths = [
         _write_json("jolpica", year, name, payload, data_root)
@@ -71,6 +73,8 @@ def ingest_jolpica(year: int, data_root: Path | None = None) -> list[Path]:
                 f"/ergast/f1/{year}/races/",
                 f"/ergast/f1/{year}/results/",
                 f"/ergast/f1/{year}/qualifying/",
+                "/ergast/f1/drivers/",
+                "/ergast/f1/constructors/",
             ],
             data_root,
         )
