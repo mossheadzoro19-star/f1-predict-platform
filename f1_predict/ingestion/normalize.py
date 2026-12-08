@@ -337,26 +337,11 @@ def normalize_season(year: int, data_root: Path | None = None) -> list[Path]:
             known_drivers=set(drivers["driver_id"].dropna().astype(str)),
             known_constructors=set(constructors["constructor_id"].dropna().astype(str)),
         )
-    elif year >= 2023:
-        # Compatibility path for existing OpenF1 experiments. This is not
-        # sufficient evidence for Phase 2 final-grid acceptance: OpenF1 does
-        # not encode the complete FIA pit-lane/withdrawal/revision contract.
-        openf1_path = base / "raw" / "openf1" / str(year) / "starting_grid.json"
-        if not openf1_path.exists():
-            raise FileNotFoundError(
-                f"Missing authoritative FIA final-grid input: {fia_path}. "
-                "OpenF1 compatibility input is also missing; race-result grid "
-                "values are never an allowed fallback."
-            )
-        openf1_payload = json.loads(openf1_path.read_text(encoding="utf-8"))
-        starting_grid = normalize_openf1_starting_grid(
-            openf1_payload, races, drivers, qualifying, results
-        )
-        starting_grid["start_type"] = "grid"
     else:
         raise FileNotFoundError(
             f"Missing authoritative FIA final-grid input: {fia_path}. "
-            "OpenF1 historical starting-grid coverage is unavailable for this season."
+            "Every season requires curated FIA final-grid evidence; OpenF1 and "
+            "race-result grid values are not accepted as substitutes."
         )
 
     actual_events = set(
