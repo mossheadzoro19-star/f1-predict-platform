@@ -377,3 +377,32 @@ def test_lineage_prior_starts_counts_only_races_where_lineage_appeared():
     assert returning_team["lineage_prior_starts"] == 1
     assert returning_team["lineage_prior_points"] == 25.0
 
+
+
+
+def test_pit_lane_starter_is_in_population_with_null_grid_position():
+    races, results, qualifying = _inputs()
+    starting_grid = _starting_grid_from_fixture_results(results)
+    starting_grid["start_type"] = "grid"
+    mask = (starting_grid["round"] == 1) & (starting_grid["driver_id"] == "driver-b")
+    starting_grid.loc[mask, "grid"] = pd.NA
+    starting_grid.loc[mask, "start_type"] = "pit_lane"
+
+    features = build_pre_race_features(races, results, qualifying, starting_grid)
+    first = features[features["round"] == 1]
+    pit_lane = first[first["driver_id"] == "driver-b"].iloc[0]
+
+    assert len(first) == 2
+    assert first["field_size"].eq(2).all()
+    assert pd.isna(pit_lane["grid"])
+    assert pit_lane["start_type"] == "pit_lane"
+
+
+def test_pit_lane_starter_requires_null_grid_position():
+    races, results, qualifying = _inputs()
+    starting_grid = _starting_grid_from_fixture_results(results)
+    starting_grid["start_type"] = "grid"
+    starting_grid.loc[0, "start_type"] = "pit_lane"
+
+    with pytest.raises(ValueError, match="pit-lane starters need null grid"):
+        build_pre_race_features(races, results, qualifying, starting_grid)
