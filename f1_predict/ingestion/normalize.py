@@ -10,8 +10,9 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _load_json(year: int, name: str) -> dict[str, Any]:
-    path = ROOT / "data" / "raw" / "jolpica" / str(year) / name
+def _load_json(year: int, name: str, data_root: Path | None = None) -> dict[str, Any]:
+    base = data_root if data_root is not None else ROOT / "data"
+    path = base / "raw" / "jolpica" / str(year) / name
     if not path.exists():
         raise FileNotFoundError(f"Missing raw file: {path}")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -300,18 +301,19 @@ def normalize_openf1_starting_grid(
     return frame.sort_values(["season", "round", "grid"]).reset_index(drop=True)
 
 
-def _write(df: pd.DataFrame, year: int, name: str) -> Path:
-    out_dir = ROOT / "data" / "processed" / "jolpica" / str(year)
+def _write(df: pd.DataFrame, year: int, name: str, data_root: Path | None = None) -> Path:
+    base = data_root if data_root is not None else ROOT / "data"
+    out_dir = base / "processed" / "jolpica" / str(year)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{name}.parquet"
     df.to_parquet(path, index=False)
     return path
 
 
-def normalize_season(year: int) -> list[Path]:
-    races_payload = _load_json(year, "races.json")
-    results_payload = _load_json(year, "results.json")
-    qualifying_payload = _load_json(year, "qualifying.json")
+def normalize_season(year: int, data_root: Path | None = None) -> list[Path]:
+    races_payload = _load_json(year, "races.json", data_root)
+    results_payload = _load_json(year, "results.json", data_root)
+    qualifying_payload = _load_json(year, "qualifying.json", data_root)
 
     races = normalize_races(races_payload)
     results = normalize_results(results_payload)
@@ -320,7 +322,8 @@ def normalize_season(year: int) -> list[Path]:
 
     starting_grid: pd.DataFrame | None = None
     if year >= 2023:
-        openf1_path = ROOT / "data" / "raw" / "openf1" / str(year) / "starting_grid.json"
+        base = data_root if data_root is not None else ROOT / "data"
+        openf1_path = base / "raw" / "openf1" / str(year) / "starting_grid.json"
         if not openf1_path.exists():
             raise FileNotFoundError(
                 f"Missing independent OpenF1 starting-grid input: {openf1_path}. "
@@ -345,18 +348,18 @@ def normalize_season(year: int) -> list[Path]:
             )
 
     paths = [
-        _write(races, year, "races"),
-        _write(drivers, year, "drivers"),
-        _write(constructors, year, "constructors"),
-        _write(qualifying, year, "qualifying"),
-        _write(results, year, "race_results"),
+        _write(races, year, "races", data_root),
+        _write(drivers, year, "drivers", data_root),
+        _write(constructors, year, "constructors", data_root),
+        _write(qualifying, year, "qualifying", data_root),
+        _write(results, year, "race_results", data_root),
     ]
     if starting_grid is not None:
-        paths.append(_write(starting_grid, year, "starting_grid"))
+        paths.append(_write(starting_grid, year, "starting_grid", data_root))
     return paths
 
 
-def normalize_range(start_year: int, end_year: int, pause_seconds: float = 0.5) -> dict[int, list[Path]]:
+def normalize_range(start_year: int, end_year: int, pause_seconds: float = 0.5, data_root: Path | None = None) -> dict[int, list[Path]]:
     """Normalize multiple already-ingested Jolpica seasons."""
     import time
 
@@ -368,7 +371,7 @@ def normalize_range(start_year: int, end_year: int, pause_seconds: float = 0.5) 
     completed: dict[int, list[Path]] = {}
     for year in range(start_year, end_year + 1):
         print(f"\n=== Normalize Jolpica {year} ===")
-        completed[year] = normalize_season(year)
+        completed[year] = normalize_season(year, data_root=data_root)
         if year < end_year and pause_seconds:
             time.sleep(pause_seconds)
     return completed
@@ -379,6 +382,7 @@ def main() -> None:
     parser.add_argument("--start-year", type=int)
     parser.add_argument("--end-year", type=int)
     parser.add_argument("--pause-seconds", type=float, default=0.5)
+    parser.add_argument("--data-root", type=Path, help="Read raw inputs and write processed outputs under this isolated data root.")
     args = parser.parse_args()
 
     range_mode = args.start_year is not None or args.end_year is not None
@@ -388,14 +392,14 @@ def main() -> None:
         parser.error("--year is required unless --start-year and --end-year are provided")
 
     if range_mode:
-        results = normalize_range(args.start_year, args.end_year, args.pause_seconds)
+        results = normalize_range(args.start_year, args.end_year, args.pause_seconds, data_root=args.data_root)
         print("\nMulti-season normalization complete:")
         for year, paths in results.items():
             print(f"  {year}: {len(paths)} files")
         return
 
     print("Normalization complete:")
-    for path in normalize_season(args.year):
+    for path in normalize_season(args.year, data_root=args.data_root):
         print(f"  {path}")
 
 
