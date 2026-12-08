@@ -22,7 +22,12 @@ h1{margin:0;font-size:clamp(32px,5vw,58px);letter-spacing:-.05em}.muted{color:#9
 .fill{height:100%;background:#f1f1f1;border-radius:99px}
 table{width:100%;border-collapse:collapse}th,td{padding:13px 10px;text-align:left;border-bottom:1px solid #242731}
 th{color:#777d8d;font-size:11px;text-transform:uppercase;letter-spacing:.08em}.rank{width:44px;color:#777d8d}
-.prob{width:145px;text-align:right;font-weight:700}.right{text-align:right}
+.prob{width:145px;text-align:right;font-weight:700}
+.start-type{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#c6cad4}
+.start-type.pit-lane{color:#f0b35a}
+.start-type.grid{color:#9ed6b0}
+.grid-note{font-size:12px;color:#9297a5;margin:8px 0 12px}
+@media(max-width:620px){th:nth-child(4),td:nth-child(4){display:none}}.right{text-align:right}
 .controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
 input[type=range]{width:min(520px,100%);accent-color:#f5f5f5}
 button{background:#f5f5f5;color:#090a0e;border:0;padding:10px 15px;border-radius:10px;cursor:pointer;font-weight:700}
@@ -54,7 +59,7 @@ button.secondary{background:#242731;color:#f5f5f5}
 
 <section class="card">
 <div style="display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:8px">
-<div><strong>RACE ORDER + WIN PROBABILITY</strong><div class="muted">Position, gaps, tyres and P(P1)</div></div>
+<div><strong>RACE ORDER + WIN PROBABILITY</strong><div class="muted">Official grid slot, start type, live position and P(P1)</div></div>
 <div id="updated" class="muted"></div>
 </div>
 <div id="replayControls" class="controls" style="display:none">
@@ -62,7 +67,8 @@ button.secondary{background:#242731;color:#f5f5f5}
 <input id="replaySlider" type="range" min="0" max="1" step="1" value="0" oninput="scrubReplay(this.value)">
 <span id="replayTime" class="muted">0s</span>
 </div>
-<table><thead><tr><th>#</th><th>Driver</th><th>Pos</th><th>Gap</th><th>Tyre</th><th class="prob">P(P1)</th></tr></thead><tbody id="drivers"></tbody></table>
+<p class="grid-note">Grid slot and start type appear only when feature data carries the FIA final-grid contract. Pit-lane starters have no numbered grid slot. Live race position is separate.</p>
+<table><thead><tr><th>#</th><th>Driver</th><th>Grid</th><th>Start type</th><th>Race pos</th><th>Gap</th><th>Tyre</th><th class="prob">P(P1)</th></tr></thead><tbody id="drivers"></tbody></table>
 </section>
 
 <section class="card" style="margin-top:16px">
@@ -92,9 +98,12 @@ async function loadSnapshot(offset=null){
   const rows=data.drivers||[];
   if(rows.length){document.getElementById("topDriver").textContent=rows[0].driver;document.getElementById("topProb").textContent=(rows[0].win_probability*100).toFixed(1)+"% P(P1)";document.getElementById("leader").textContent=(rows.find(d=>d.position===1)||rows[0]).code||"—";}
   document.getElementById("drivers").innerHTML=rows.sort((a,b)=>(a.position??999)-(b.position??999)).map(function(d,i){
+   const grid=d.grid_position==null?"—":d.grid_position;
+   const startType=d.start_type==="pit_lane"?"PIT LANE":d.start_type==="grid"?"GRID":"UNVERIFIED";
+   const startClass=d.start_type==="pit_lane"?"pit-lane":d.start_type==="grid"?"grid":"unknown";
    const gap=d.gap_to_leader==null?"—":(typeof d.gap_to_leader==="number"?d.gap_to_leader.toFixed(3)+"s":d.gap_to_leader);
    const tyre=d.compound?d.compound+" "+(d.tyre_age==null?"":"· "+d.tyre_age+"L"):"—";
-   return "<tr><td class='rank'>"+(d.position??i+1)+"</td><td><strong>"+escapeHtml(d.driver)+"</strong><div class='muted'>"+escapeHtml(d.team||d.code||"")+"</div></td><td>"+(d.position==null?"—":d.position)+"</td><td>"+gap+"</td><td>"+tyre+"</td><td class='prob'>"+(d.win_probability*100).toFixed(1)+"%<div class='bar'><div class='fill' style='width:"+Math.min(100,d.win_probability*100)+"%'></div></div></td></tr>";
+   return "<tr><td class='rank'>"+(i+1)+"</td><td><strong>"+escapeHtml(d.driver)+"</strong><div class='muted'>"+escapeHtml(d.team||d.code||"")+"</div></td><td>"+grid+"</td><td><span class='start-type "+startClass+"'>"+startType+"</span></td><td>"+(d.position==null?"—":d.position)+"</td><td>"+gap+"</td><td>"+escapeHtml(tyre)+"</td><td class='prob'>"+(d.win_probability*100).toFixed(1)+"%<div class='bar'><div class='fill' style='width:"+Math.min(100,d.win_probability*100)+"%'></div></div></td></tr>";
   }).join("");
   const w=state.weather;
   document.getElementById("weather").innerHTML=w?
