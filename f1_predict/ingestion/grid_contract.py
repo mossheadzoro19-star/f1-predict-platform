@@ -66,7 +66,7 @@ def normalize_fia_starting_grid(
         driver_id = str(record["driver_id"]).strip()
         constructor_id = str(record["constructor_id"]).strip()
         for field in ("car_number_raw", "driver_name_raw", "constructor_name_raw"):
-            if not str(record[field]).strip():
+            if record[field] is None or not str(record[field]).strip():
                 raise ValueError(f"Empty raw FIA identity field {field!r} at {event}")
         if not driver_id or driver_id not in known_drivers:
             raise ValueError(
