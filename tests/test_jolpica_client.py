@@ -171,7 +171,7 @@ def test_get_all_preserves_provider_total_and_records_page_audit(monkeypatch):
     client = JolpicaClient(request_delay_seconds=0)
     calls = []
 
-    def fake_get_json(http_client, path, *, limit=100, offset=0):
+    def fake_get_json(self, http_client, path, *, limit=100, offset=0):
         calls.append((path, limit, offset))
         record = {"Driver": {"driverId": f"driver-{offset}"}}
         return {
@@ -185,7 +185,7 @@ def test_get_all_preserves_provider_total_and_records_page_audit(monkeypatch):
             }
         }
 
-    monkeypatch.setattr(client, "_get_json", fake_get_json)
+    monkeypatch.setattr(JolpicaClient, "_get_json", fake_get_json)
     payload = client._get_all("2024/results/")
 
     assert calls == [
@@ -238,7 +238,8 @@ def test_get_all_rejects_provider_total_changes_between_pages(monkeypatch):
         },
     ])
     monkeypatch.setattr(
-        client, "_get_json", lambda *args, **kwargs: next(payloads)
+        JolpicaClient, "_get_json",
+        lambda self, *args, **kwargs: next(payloads),
     )
 
     with pytest.raises(ValueError, match="total changed across pages"):
