@@ -120,6 +120,9 @@ def build_pre_race_features(
     starting_grid["driver_id"] = starting_grid["driver_id"].astype(str)
     starting_grid["constructor_id"] = starting_grid["constructor_id"].astype(str)
     starting_grid["grid"] = grid_positions.astype("Int64")
+    numbered_grid = starting_grid[numbered].copy()
+    if numbered_grid.duplicated(race_keys + ["grid"]).any():
+        raise ValueError("starting_grid contains duplicate numbered grid positions")
 
     race_rows = races.copy()
     race_rows["_date"] = pd.to_datetime(race_rows["date"], errors="coerce")
