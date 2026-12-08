@@ -13,34 +13,56 @@ from f1_predict.data_sources.openf1 import OpenF1Client
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _write_json(source: str, year: int, name: str, payload: Any) -> Path:
-    out_dir = ROOT / "data" / "raw" / source / str(year)
+def _write_json(
+    source: str,
+    year: int,
+    name: str,
+    payload: Any,
+    data_root: Path | None = None,
+) -> Path:
+    base = data_root if data_root is not None else ROOT / "data"
+    out_dir = base / "raw" / source / str(year)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / name
+    if path.exists():
+        raise FileExistsError(
+            f"Refusing to overwrite existing ingestion artifact: {path}"
+        )
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return path
 
 
-def _write_metadata(source: str, year: int, endpoints: list[str]) -> Path:
+def _write_metadata(
+    source: str,
+    year: int,
+    endpoints: list[str],
+    data_root: Path | None = None,
+) -> Path:
     metadata = {
         "source": source,
         "season": year,
         "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
         "endpoints": endpoints,
-        "raw_data_policy": "Raw provider responses are retained locally and excluded from git.",
+        "raw_data_policy": (
+            "Provider records are retained in the collected response payload; "
+            "pagination fragments are reconstructed and audited."
+        ),
     }
-    return _write_json(source, year, "metadata.json", metadata)
+    return _write_json(source, year, "metadata.json", metadata, data_root)
 
 
-def ingest_jolpica(year: int) -> list[Path]:
-    """Download the core season-level historical dataset from Jolpica."""
+def ingest_jolpica(year: int, data_root: Path | None = None) -> list[Path]:
+    """Download and reconstruct a season without overwriting existing artifacts."""
     client = JolpicaClient()
     files = [
         ("races.json", client.get_season_schedule(year)),
         ("results.json", client.get_season_results(year)),
         ("qualifying.json", client.get_season_qualifying(year)),
     ]
-    paths = [_write_json("jolpica", year, name, payload) for name, payload in files]
+    paths = [
+        _write_json("jolpica", year, name, payload, data_root)
+        for name, payload in files
+    ]
     paths.append(
         _write_metadata(
             "jolpica",
@@ -50,6 +72,7 @@ def ingest_jolpica(year: int) -> list[Path]:
                 f"/ergast/f1/{year}/results/",
                 f"/ergast/f1/{year}/qualifying/",
             ],
+            data_root,
         )
     )
     return paths
@@ -109,15 +132,18 @@ def ingest_openf1(year: int) -> list[Path]:
     sessions_path = _write_json("openf1", year, "sessions.json", sessions)
     grid_path = _write_json("openf1", year, "starting_grid.json", grid_records)
     metadata = _write_metadata(
-        "openf1",
-        year,
-        ["/v1/sessions", "/v1/starting_grid", "/v1/drivers"],
+        "openf1", year, ["/v1/sessions", "/v1/starting_grid", "/v1/drivers"]
     )
     return [sessions_path, grid_path, metadata]
 
 
-def ingest_jolpica_range(start_year: int, end_year: int, pause_seconds: float = 2.0) -> dict[int, list[Path]]:
-    """Ingest multiple Jolpica seasons with a pause between seasons."""
+def ingest_jolpica_range(
+    start_year: int,
+    end_year: int,
+    pause_seconds: float = 2.0,
+    data_root: Path | None = None,
+) -> dict[int, list[Path]]:
+    """Ingest multiple seasons; a custom data root enables non-destructive staging."""
     if start_year > end_year:
         raise ValueError("start_year must be <= end_year")
     if pause_seconds < 0:
@@ -126,11 +152,13 @@ def ingest_jolpica_range(start_year: int, end_year: int, pause_seconds: float = 
     completed: dict[int, list[Path]] = {}
     for year in range(start_year, end_year + 1):
         print(f"\n=== Jolpica {year} ===")
-        completed[year] = ingest_jolpica(year)
-        cleanup_legacy_jolpica_files(year)
+        completed[year] = ingest_jolpica(year, data_root=data_root)
+        if data_root is None:
+            cleanup_legacy_jolpica_files(year)
         if year < end_year and pause_seconds:
             time.sleep(pause_seconds)
     return completed
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ingest historical F1 data.")
@@ -138,6 +166,14 @@ def main() -> None:
     parser.add_argument("--start-year", type=int)
     parser.add_argument("--end-year", type=int)
     parser.add_argument("--pause-seconds", type=float, default=2.0)
+    parser.add_argument(
+        "--data-root",
+        type=Path,
+        help=(
+            "Write under this data root instead of the repository data/ directory. "
+            "Use a separate path such as data/staging for safe re-ingestion."
+        ),
+    )
     parser.add_argument(
         "--source",
         choices=("jolpica", "openf1", "both"),
@@ -152,9 +188,16 @@ def main() -> None:
         parser.error("--year is required unless --start-year and --end-year are provided")
     if range_mode and args.source != "jolpica":
         parser.error("multi-season mode currently supports --source jolpica only")
+    if args.data_root is not None and args.source != "jolpica":
+        parser.error("--data-root staging is currently supported for Jolpica only")
 
     if range_mode:
-        results = ingest_jolpica_range(args.start_year, args.end_year, args.pause_seconds)
+        results = ingest_jolpica_range(
+            args.start_year,
+            args.end_year,
+            args.pause_seconds,
+            data_root=args.data_root,
+        )
         print("\nMulti-season ingestion complete:")
         for year, paths in results.items():
             print(f"  {year}: {len(paths)} files")
@@ -162,8 +205,9 @@ def main() -> None:
 
     paths: list[Path] = []
     if args.source in ("jolpica", "both"):
-        paths.extend(ingest_jolpica(args.year))
-        cleanup_legacy_jolpica_files(args.year)
+        paths.extend(ingest_jolpica(args.year, data_root=args.data_root))
+        if args.data_root is None:
+            cleanup_legacy_jolpica_files(args.year)
     if args.source in ("openf1", "both"):
         paths.extend(ingest_openf1(args.year))
 
