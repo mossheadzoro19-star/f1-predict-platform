@@ -38,6 +38,18 @@ data/raw/jolpica/2025/
 
 Raw provider data is intentionally ignored by git. The repository stores ingestion code and provenance rules, not a large copy of provider responses.
 
+## Official FIA final starting grids
+
+The pre-race prediction population must come from the official FIA final starting grid, not the grid value copied into race results. Curated FIA records are stored in a staging archive at:
+
+```text
+data/raw/fia/<season>/starting_grid.json
+```
+
+The required fields, revision rules, pit-lane handling, withdrawal handling, and acceptance checks are documented in `docs/FIA_FINAL_GRID_CONTRACT.md` and `docs/PHASE2_FINAL_GRID_AUDIT.md`.
+
+Normalization requires a curated FIA final-grid input for every season, 2018–2025. OpenF1 grid data may be retained for exploratory comparison, but it is never accepted as a substitute for the FIA contract. Do not manufacture missing grids from OpenF1 or race results.
+
 ## Build historical race-state features
 
 **Preferred recovery path when Jolpica returns persistent HTTP 429:** use the static TracingInsights/RaceData archive. It is a public release ZIP, needs no API key, and is cached locally after the first download:

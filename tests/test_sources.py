@@ -147,6 +147,12 @@ def test_jolpica_ingestion_stages_without_touching_existing_archive(tmp_path, mo
         def get_season_qualifying(self, year: int) -> dict:
             return {"MRData": {"RaceTable": {"Races": []}}}
 
+        def get_driver_catalogue(self) -> dict:
+            return {"MRData": {"DriverTable": {"Drivers": []}}}
+
+        def get_constructor_catalogue(self) -> dict:
+            return {"MRData": {"ConstructorTable": {"Constructors": []}}}
+
     monkeypatch.setattr(historical, "ROOT", tmp_path)
     monkeypatch.setattr(historical, "JolpicaClient", FakeClient)
 
@@ -157,7 +163,7 @@ def test_jolpica_ingestion_stages_without_touching_existing_archive(tmp_path, mo
     staging_root = tmp_path / "staging"
     paths = historical.ingest_jolpica(2024, data_root=staging_root)
 
-    assert len(paths) == 4
+    assert len(paths) == 6
     assert original.read_text(encoding="utf-8") == '{"original": true}'
     staged = staging_root / "raw/jolpica/2024/races.json"
     assert staged.exists()
@@ -174,3 +180,46 @@ def test_raw_ingestion_refuses_to_overwrite_existing_file(tmp_path, monkeypatch)
         historical._write_json("jolpica", 2024, "races.json", {"replace": True})
 
     assert json.loads(existing.read_text(encoding="utf-8")) == {"keep": True}
+
+
+
+def test_jolpica_driver_catalogue_paginates_independent_driver_table(monkeypatch) -> None:
+    pages = [
+        {"MRData": {"total": "3", "DriverTable": {"Drivers": [{"driverId": "a"}, {"driverId": "b"}]}}},
+        {"MRData": {"total": "3", "DriverTable": {"Drivers": [{"driverId": "c"}]}}},
+    ]
+    client = JolpicaClient(request_delay_seconds=0)
+    get_json = Mock(side_effect=pages)
+    monkeypatch.setattr(JolpicaClient, "_get_json", get_json)
+    monkeypatch.setattr("f1_predict.data_sources.jolpica.httpx.Client", Mock(return_value=Mock(__enter__=Mock(return_value=Mock()), __exit__=Mock(return_value=False))))
+    result = client.get_driver_catalogue()
+    assert [row["driverId"] for row in result["MRData"]["DriverTable"]["Drivers"]] == ["a", "b", "c"]
+    assert result["F1PredictIngestion"]["catalogue"]["retrieved_records"] == 3
+    assert get_json.call_args_list[1].kwargs["offset"] == 2
+
+
+def test_jolpica_constructor_catalogue_rejects_duplicate_ids(monkeypatch) -> None:
+    payload = {"MRData": {"total": "2", "ConstructorTable": {"Constructors": [{"constructorId": "x"}, {"constructorId": "x"}]}}}
+    client = JolpicaClient(request_delay_seconds=0)
+    monkeypatch.setattr(JolpicaClient, "_get_json", Mock(return_value=payload))
+    fake_http = Mock()
+    fake_http.__enter__ = Mock(return_value=fake_http)
+    fake_http.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr("f1_predict.data_sources.jolpica.httpx.Client", Mock(return_value=fake_http))
+    with pytest.raises(ValueError, match="Duplicate constructorId"):
+        client.get_constructor_catalogue()
+
+
+def test_jolpica_catalogue_rejects_inconsistent_provider_total(monkeypatch) -> None:
+    pages = [
+        {"MRData": {"total": "3", "DriverTable": {"Drivers": [{"driverId": "a"}, {"driverId": "b"}]}}},
+        {"MRData": {"total": "4", "DriverTable": {"Drivers": [{"driverId": "c"}]}}},
+    ]
+    client = JolpicaClient(request_delay_seconds=0)
+    monkeypatch.setattr(JolpicaClient, "_get_json", Mock(side_effect=pages))
+    fake_http = Mock()
+    fake_http.__enter__ = Mock(return_value=fake_http)
+    fake_http.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr("f1_predict.data_sources.jolpica.httpx.Client", Mock(return_value=fake_http))
+    with pytest.raises(ValueError, match="total changed"):
+        client.get_driver_catalogue()

@@ -71,6 +71,20 @@ def _constructor_fields(constructor: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def normalize_driver_catalogue(payload: dict[str, Any]) -> pd.DataFrame:
+    records = payload.get("MRData", {}).get("DriverTable", {}).get("Drivers", [])
+    if not isinstance(records, list):
+        raise TypeError("Jolpica DriverTable.Drivers must be a list")
+    return pd.DataFrame([_driver_fields(record) for record in records])
+
+
+def normalize_constructor_catalogue(payload: dict[str, Any]) -> pd.DataFrame:
+    records = payload.get("MRData", {}).get("ConstructorTable", {}).get("Constructors", [])
+    if not isinstance(records, list):
+        raise TypeError("Jolpica ConstructorTable.Constructors must be a list")
+    return pd.DataFrame([_constructor_fields(record) for record in records])
+
+
 def normalize_entities(results_payload: dict[str, Any], qualifying_payload: dict[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame]:
     drivers: dict[str, dict[str, Any]] = {}
     constructors: dict[str, dict[str, Any]] = {}
@@ -162,145 +176,6 @@ def normalize_qualifying(payload: dict[str, Any]) -> pd.DataFrame:
 
 
 
-def _identity_token(value: Any) -> str:
-    """Normalize text for exact, case-insensitive identity comparisons."""
-    return " ".join(str(value or "").strip().casefold().split())
-
-
-def normalize_openf1_starting_grid(
-    payload: list[dict[str, Any]],
-    races: pd.DataFrame,
-    drivers: pd.DataFrame,
-    qualifying: pd.DataFrame,
-    results: pd.DataFrame,
-) -> pd.DataFrame:
-    """Map raw OpenF1 grids to canonical Jolpica IDs using exact identities.
-
-    Event matching requires exact normalized venue and country. Driver matching
-    requires an exact OpenF1 acronym to Jolpica driver code. Constructor identity
-    is taken from that driver's same-event qualifying or result record. Ambiguous
-    or missing mappings fail closed; no fuzzy matching or result-grid fallback
-    is performed.
-    """
-    required_races = {"season", "round", "locality", "country"}
-    required_drivers = {"driver_id", "code"}
-    required_event_driver = {"season", "round", "driver_id", "constructor_id"}
-    for name, frame, required in (
-        ("races", races, required_races),
-        ("drivers", drivers, required_drivers),
-        ("qualifying", qualifying, required_event_driver),
-        ("results", results, required_event_driver),
-    ):
-        missing = required - set(frame.columns)
-        if missing:
-            raise ValueError(f"{name} is missing required columns: {sorted(missing)}")
-
-    if races.duplicated(["season", "round"]).any():
-        raise ValueError("Jolpica races contain duplicate season/round keys")
-    driver_codes = drivers.dropna(subset=["code", "driver_id"]).copy()
-    driver_codes["_code"] = driver_codes["code"].map(_identity_token)
-    if driver_codes["_code"].duplicated().any():
-        duplicates = sorted(driver_codes.loc[driver_codes["_code"].duplicated(False), "_code"].unique())
-        raise ValueError(f"Ambiguous Jolpica driver codes: {duplicates}")
-    driver_by_code = dict(zip(driver_codes["_code"], driver_codes["driver_id"]))
-
-    constructor_by_event_driver: dict[tuple[int, int, str], set[str]] = {}
-    for frame in (qualifying, results):
-        for row in frame.dropna(subset=["driver_id", "constructor_id"]).to_dict("records"):
-            key = (int(row["season"]), int(row["round"]), str(row["driver_id"]))
-            constructor_by_event_driver.setdefault(key, set()).add(str(row["constructor_id"]))
-
-    race_lookup: dict[tuple[str, str], list[tuple[int, int]]] = {}
-    for race in races.to_dict("records"):
-        key = (_identity_token(race.get("locality")), _identity_token(race.get("country")))
-        race_lookup.setdefault(key, []).append((int(race["season"]), int(race["round"])))
-
-    output: list[dict[str, Any]] = []
-    seen_events: set[tuple[int, int]] = set()
-    for record in payload:
-        session = record.get("session") or {}
-        season = _nullable_int(session.get("year"))
-        venue_key = (
-            _identity_token(session.get("location")),
-            _identity_token(session.get("country_name")),
-        )
-        candidates = race_lookup.get(venue_key, [])
-        if season is None:
-            raise ValueError(f"OpenF1 session has no valid year: {session}")
-        candidates = [key for key in candidates if key[0] == season]
-        if len(candidates) != 1:
-            raise ValueError(
-                f"Could not uniquely map OpenF1 event by exact venue/country: "
-                f"season={season}, venue={venue_key}, matches={candidates}"
-            )
-        event_key = candidates[0]
-        if event_key in seen_events:
-            raise ValueError(f"Duplicate OpenF1 race session for Jolpica event {event_key}")
-        seen_events.add(event_key)
-
-        metadata_by_number: dict[int, str] = {}
-        for driver in record.get("drivers") or []:
-            number = _nullable_int(driver.get("driver_number"))
-            acronym = _identity_token(driver.get("name_acronym"))
-            if number is None or not acronym:
-                raise ValueError(f"OpenF1 driver metadata is incomplete: {driver}")
-            if number in metadata_by_number:
-                raise ValueError(f"Duplicate OpenF1 driver number {number} in {event_key}")
-            metadata_by_number[number] = acronym
-
-        grid_rows = record.get("starting_grid") or []
-        if not grid_rows:
-            raise ValueError(f"OpenF1 starting grid is empty for {event_key}")
-        event_output: list[dict[str, Any]] = []
-        seen_numbers: set[int] = set()
-        seen_positions: set[int] = set()
-        for grid_row in grid_rows:
-            number = _nullable_int(grid_row.get("driver_number"))
-            position = _nullable_int(grid_row.get("position"))
-            if number is None or position is None or number <= 0 or position <= 0:
-                raise ValueError(f"Invalid OpenF1 grid row for {event_key}: {grid_row}")
-            if number in seen_numbers or position in seen_positions:
-                raise ValueError(f"Duplicate driver number or grid position for {event_key}")
-            seen_numbers.add(number)
-            seen_positions.add(position)
-            acronym = metadata_by_number.get(number)
-            if acronym is None:
-                raise ValueError(
-                    f"No OpenF1 driver metadata for number {number} in {event_key}"
-                )
-            driver_id = driver_by_code.get(acronym)
-            if driver_id is None:
-                raise ValueError(
-                    f"No exact Jolpica driver-code match for OpenF1 acronym "
-                    f"{acronym!r} in {event_key}"
-                )
-            constructor_ids = constructor_by_event_driver.get(
-                (event_key[0], event_key[1], str(driver_id)), set()
-            )
-            if len(constructor_ids) != 1:
-                raise ValueError(
-                    f"Could not uniquely map constructor for driver={driver_id} "
-                    f"in {event_key}: {sorted(constructor_ids)}"
-                )
-            event_output.append({
-                "season": event_key[0],
-                "round": event_key[1],
-                "driver_id": str(driver_id),
-                "constructor_id": next(iter(constructor_ids)),
-                "grid": position,
-            })
-        output.extend(event_output)
-
-    frame = pd.DataFrame(
-        output, columns=["season", "round", "driver_id", "constructor_id", "grid"]
-    )
-    if frame.empty:
-        raise ValueError("No OpenF1 starting-grid rows were normalized")
-    if frame.duplicated(["season", "round", "driver_id"]).any():
-        raise ValueError("Normalized OpenF1 grid has duplicate race/driver keys")
-    return frame.sort_values(["season", "round", "grid"]).reset_index(drop=True)
-
-
 def _write(df: pd.DataFrame, year: int, name: str, data_root: Path | None = None) -> Path:
     base = data_root if data_root is not None else ROOT / "data"
     out_dir = base / "processed" / "jolpica" / str(year)
@@ -308,6 +183,34 @@ def _write(df: pd.DataFrame, year: int, name: str, data_root: Path | None = None
     path = out_dir / f"{name}.parquet"
     df.to_parquet(path, index=False)
     return path
+
+
+def _resolve_fia_identities(
+    records: list[dict[str, Any]],
+    registry_rows: list[dict[str, Any]],
+    known_drivers: set[str],
+    known_constructors: set[str],
+) -> list[dict[str, Any]]:
+    from f1_predict.ingestion.identity_registry import IdentityRegistry
+
+    registry = IdentityRegistry(registry_rows, known_drivers, known_constructors)
+    resolved: list[dict[str, Any]] = []
+    for index, record in enumerate(records):
+        driver_id = registry.resolve("driver", int(record["season"]), record["driver_name_raw"])
+        constructor_id = registry.resolve(
+            "constructor", int(record["season"]), record["constructor_name_raw"]
+        )
+        if driver_id is None:
+            raise ValueError(
+                f"No accepted FIA driver alias at record {index}: {record.get('driver_name_raw')!r}"
+            )
+        if constructor_id is None:
+            raise ValueError(
+                f"No accepted FIA constructor alias at record {index}: "
+                f"{record.get('constructor_name_raw')!r}"
+            )
+        resolved.append({**record, "driver_id": driver_id, "constructor_id": constructor_id})
+    return resolved
 
 
 def normalize_season(year: int, data_root: Path | None = None) -> list[Path]:
@@ -318,34 +221,53 @@ def normalize_season(year: int, data_root: Path | None = None) -> list[Path]:
     races = normalize_races(races_payload)
     results = normalize_results(results_payload)
     qualifying = normalize_qualifying(qualifying_payload)
-    drivers, constructors = normalize_entities(results_payload, qualifying_payload)
+    drivers = normalize_driver_catalogue(_load_json(year, "driver_catalogue.json", data_root))
+    constructors = normalize_constructor_catalogue(_load_json(year, "constructor_catalogue.json", data_root))
 
     starting_grid: pd.DataFrame | None = None
-    if year >= 2023:
-        base = data_root if data_root is not None else ROOT / "data"
-        openf1_path = base / "raw" / "openf1" / str(year) / "starting_grid.json"
-        if not openf1_path.exists():
+    base = data_root if data_root is not None else ROOT / "data"
+    expected_events = set(
+        zip(races["season"].astype(int), races["round"].astype(int))
+    )
+    fia_path = base / "raw" / "fia" / str(year) / "starting_grid.json"
+    if fia_path.exists():
+        from f1_predict.ingestion.grid_contract import normalize_fia_starting_grid
+
+        fia_records = json.loads(fia_path.read_text(encoding="utf-8"))
+        registry_path = base / "raw" / "fia" / "identity_registry.json"
+        if not registry_path.exists():
             raise FileNotFoundError(
-                f"Missing independent OpenF1 starting-grid input: {openf1_path}. "
-                "Run historical ingestion with --source both; race-result grid values "
-                "are not an allowed fallback."
+                f"Missing reviewed FIA identity registry: {registry_path}"
             )
-        openf1_payload = json.loads(openf1_path.read_text(encoding="utf-8"))
-        starting_grid = normalize_openf1_starting_grid(
-            openf1_payload, races, drivers, qualifying, results
+        registry_rows = json.loads(registry_path.read_text(encoding="utf-8"))
+        known_drivers = set(drivers["driver_id"].dropna().astype(str))
+        known_constructors = set(constructors["constructor_id"].dropna().astype(str))
+        fia_records = _resolve_fia_identities(
+            fia_records, registry_rows, known_drivers, known_constructors
         )
-        expected_events = set(
-            zip(races["season"].astype(int), races["round"].astype(int))
+        starting_grid = normalize_fia_starting_grid(
+            fia_records,
+            season=year,
+            expected_events=expected_events,
+            known_drivers=known_drivers,
+            known_constructors=known_constructors,
         )
-        actual_events = set(
-            zip(starting_grid["season"].astype(int), starting_grid["round"].astype(int))
+    else:
+        raise FileNotFoundError(
+            f"Missing authoritative FIA final-grid input: {fia_path}. "
+            "Every season requires curated FIA final-grid evidence; OpenF1 and "
+            "race-result grid values are not accepted as substitutes."
         )
-        if expected_events != actual_events:
-            raise ValueError(
-                f"OpenF1 starting-grid event coverage mismatch for {year}: "
-                f"missing={sorted(expected_events - actual_events)}, "
-                f"unexpected={sorted(actual_events - expected_events)}"
-            )
+
+    actual_events = set(
+        zip(starting_grid["season"].astype(int), starting_grid["round"].astype(int))
+    )
+    if expected_events != actual_events:
+        raise ValueError(
+            f"Final starting-grid event coverage mismatch for {year}: "
+            f"missing={sorted(expected_events - actual_events)}, "
+            f"unexpected={sorted(actual_events - expected_events)}"
+        )
 
     paths = [
         _write(races, year, "races", data_root),
