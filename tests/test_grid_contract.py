@@ -1,5 +1,4 @@
 import pandas as pd
-
 import pytest
 
 from f1_predict.ingestion.grid_contract import normalize_fia_starting_grid
