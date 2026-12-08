@@ -272,3 +272,23 @@ def test_normalize_pre_2023_season_from_fia_grid_without_openf1(tmp_path):
     assert grid.loc[0, "driver_id"] == "hamilton"
     assert grid.loc[0, "grid"] == 1
     assert grid.loc[0, "source_document_id"] == "FIA-2022-001"
+
+
+
+def test_fia_identity_resolution_fails_closed_for_unreviewed_alias():
+    import pytest
+    from f1_predict.ingestion.normalize import _resolve_fia_identities
+
+    record = {
+        "season": 2025, "driver_name_raw": "Unknown Driver",
+        "constructor_name_raw": "Ferrari", "driver_id": "hamilton",
+        "constructor_id": "ferrari",
+    }
+    registry = [{
+        "entity_type": "constructor", "canonical_id": "ferrari", "season": 2025,
+        "raw_name": "Ferrari", "source_system": "fia", "source_record_id": "constructor",
+        "source_url": "https://www.fia.com/", "review_status": "accepted",
+        "reviewed_by": "reviewer",
+    }]
+    with pytest.raises(ValueError, match="No accepted FIA driver alias"):
+        _resolve_fia_identities([record], registry, {"hamilton"}, {"ferrari"})
