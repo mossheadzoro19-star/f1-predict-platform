@@ -1,3 +1,5 @@
+import pandas as pd
+
 import pytest
 
 from f1_predict.ingestion.grid_contract import normalize_fia_starting_grid
@@ -45,7 +47,9 @@ def test_fia_grid_preserves_numbered_and_pit_lane_population():
         ),
     ])
     assert frame["driver_id"].tolist() == ["hamilton", "russell"]
-    assert frame["grid"].tolist() == [1, None]
+    assert frame["grid"].dtype == "Int64"
+    assert frame.loc[0, "grid"] == 1
+    assert pd.isna(frame.loc[1, "grid"])
     assert frame["start_type"].tolist() == ["grid", "pit_lane"]
 
 
